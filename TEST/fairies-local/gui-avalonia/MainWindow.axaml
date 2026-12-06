@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="FairiesLocalGui.Avalonia.MainWindow"
-        Title="Fairies 本地预审（Avalonia） v0.1.1"
+        Title="Fairies 本地预审（Avalonia） v0.1.2"
         Width="1280" Height="860"
         WindowStartupLocation="CenterScreen"
         Opened="Window_Opened" Closing="Window_Closing">
@@ -154,8 +154,8 @@
                                    Margin="0,0,0,4" Text="OPENAI_API_KEY"/>
                         <CheckBox x:Name="SaveApiKeyCheck" Content="保存 API Key（DPAPI 加密，仅当前用户）"
                                   IsChecked="True" Margin="0,0,0,2" Click="SaveApiKeyCheck_Click"/>
-                        <TextBlock x:Name="SettingsHintText"
-                                   Text="设置自动保存到 %APPDATA%\FairiesLocalGui\settings.json"
+            <TextBlock x:Name="SettingsHintText"
+                       Text="设置自动保存：优先 %APPDATA%\FairiesLocalGui；无权限时回退到 LocalAppData 或工作区 t\fairies-local\settings.json"
                                    FontSize="10" Foreground="#999999" Margin="0,0,0,8" TextWrapping="Wrap"/>
 
                         <TextBlock Text="项目事实文件（可留空，自动读 repo 的 fairy/project_facts.md）"

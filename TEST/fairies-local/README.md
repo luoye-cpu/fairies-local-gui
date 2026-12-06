@@ -1,6 +1,6 @@
 # Fairies 本地预审工具（Windows）
 
-> 版本：0.1.1
+> 版本：0.1.2
 
 - 仓库路径支持启动时自动检测：环境变量 `FAIRIES_FFMPEG_REPO` / `FFMPEG_REPO`、当前目录/工作区、用户目录常见位置、各盘符下的 `ffmpeg*` 目录；也可点「自动检测」或「浏览…」。检测条件是含 `.git` 和 `libavcodec` 的本地 FFmpeg clone。
 
@@ -205,14 +205,14 @@ pwsh -File TEST\fairies-local\build-gui-exe.ps1
 
 GUI 会在关闭窗口及关键操作（切换 API 类型、应用 Key、选择模型、改 Effort/DryRun、地址失焦等）后自动保存设置：
 
-- 路径：`%APPDATA%\FairiesLocalGui\settings.json`（UTF-8 JSON，原子写入：先写临时文件再替换）。
+- 路径：优先 `%APPDATA%\FairiesLocalGui\settings.json`；无写权限时自动回退到 `%LOCALAPPDATA%\FairiesLocalGui\settings.json` 或工作区 `t\fairies-local\settings.json`（UTF-8 JSON，原子写入：唯一临时文件再替换）。
   可选设置环境变量 `FAIRIES_GUI_SETTINGS_PATH` 覆盖该路径（便于测试/便携部署；默认仍是上述 Roaming 路径）。
 - 保存字段：`ApiKind`（OpenAI/Responses/Anthropic/Gemini/SystemOne）、`ApiBaseUrl`、`ModelId`、`RepoPath`、
   `Author`、`State`、`Effort`、`ProjectFactsFile`、`DryRun`、`SaveApiKey`、`ApiKeyProtected`。
 - **API Key 可选加密保存**：勾选「保存 API Key（DPAPI 加密，仅当前用户）」时，用 **Windows DPAPI（CurrentUser，
   crypt32 的 `CryptProtectData`/`CryptUnprotectData`）** 加密后以 Base64 存入 `ApiKeyProtected`；**绝不保存明文、不写日志**。
   取消勾选或 Key 留空则不保存（Key 仅在本次会话内存中使用，并按 provider 注入子进程环境）。
-- 重置：删除 `%APPDATA%\FairiesLocalGui\settings.json` 即恢复默认（下次启动重建）。
+- 重置：删除当前实际使用的 settings.json（优先 `%APPDATA%`，受限时在工作区 `t\fairies-local`）即恢复默认。
 - 限制：DPAPI 密文绑定「当前 Windows 用户 + 本机」，换用户/换机器无法解密（回退为无 Key，需重填）。
 
 ## 发布与许可证

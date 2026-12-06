@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -31,6 +32,7 @@ public sealed class UserSettings
 public static class SettingsStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static readonly object SaveLock = new();
 
     /// <summary>设置文件完整路径（默认 %APPDATA%\FairiesLocalGui\settings.json）。</summary>
     public static string SettingsPath
@@ -51,55 +53,127 @@ public static class SettingsStore
         }
     }
 
-    /// <summary>加载设置；文件不存在或损坏时返回默认值（不抛异常）。</summary>
-    public static UserSettings Load()
+    /// <summary>
+    /// 按优先级返回设置文件路径：Roaming → LocalAppData → 工作区 t/fairies-local。
+    /// 某些受限进程（IDE sandbox/受控目录）无权写 Roaming，此时自动落到可写位置。
+    /// </summary>
+    private static IEnumerable<string> CandidatePaths()
     {
-        try
+        var overridePath = Environment.GetEnvironmentVariable("FAIRIES_GUI_SETTINGS_PATH");
+        if (!string.IsNullOrWhiteSpace(overridePath))
         {
-            if (!File.Exists(SettingsPath))
-            {
-                return new UserSettings();
-            }
-
-            var json = File.ReadAllText(SettingsPath, Encoding.UTF8);
-            return JsonSerializer.Deserialize<UserSettings>(json) ?? new UserSettings();
+            yield return overridePath!;
+            yield break;
         }
-        catch
+
+        var roaming = SettingsPath;
+        yield return roaming;
+
+        var localRoot = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!string.IsNullOrWhiteSpace(localRoot))
         {
-            return new UserSettings();
+            var localPath = Path.Combine(localRoot, "FairiesLocalGui", "settings.json");
+            if (!string.Equals(localPath, roaming, StringComparison.OrdinalIgnoreCase))
+            {
+                yield return localPath;
+            }
+        }
+
+        var workspace = WorkspaceLocator.FindWorkspaceRoot();
+        if (workspace != null)
+        {
+            var workspacePath = Path.Combine(workspace, "t", "fairies-local", "settings.json");
+            if (!string.Equals(workspacePath, roaming, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(workspacePath, Path.Combine(localRoot, "FairiesLocalGui", "settings.json"), StringComparison.OrdinalIgnoreCase))
+            {
+                yield return workspacePath;
+            }
         }
     }
 
-    /// <summary>原子保存设置：先写临时文件，再替换目标文件。</summary>
+    /// <summary>加载设置；文件不存在或损坏时返回默认值（不抛异常）。</summary>
+    public static UserSettings Load()
+    {
+        foreach (var path in CandidatePaths())
+        {
+            try
+            {
+                if (!File.Exists(path))
+                {
+                    continue;
+                }
+
+                var json = File.ReadAllText(path, Encoding.UTF8);
+                return JsonSerializer.Deserialize<UserSettings>(json) ?? new UserSettings();
+            }
+            catch
+            {
+                // 尝试下一个候选路径。
+            }
+        }
+
+        return new UserSettings();
+    }
+
+    /// <summary>原子保存设置：先写临时文件，再替换目标文件；失败时自动换用可写路径。</summary>
     public static void Save(UserSettings settings)
     {
-        var path = SettingsPath;
+        lock (SaveLock)
+        {
+            var json = JsonSerializer.Serialize(settings, JsonOptions);
+            Exception? firstError = null;
+
+            foreach (var path in CandidatePaths())
+            {
+                try
+                {
+                    SaveTo(path, json);
+                    return;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    firstError ??= ex;
+                }
+            }
+
+            throw firstError ?? new IOException("无法保存设置：没有可写路径。");
+        }
+    }
+
+    private static void SaveTo(string path, string json)
+    {
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir))
         {
             Directory.CreateDirectory(dir);
         }
 
-        var json = JsonSerializer.Serialize(settings, JsonOptions);
-        var tmp = path + ".tmp";
-        File.WriteAllText(tmp, json, new UTF8Encoding(false));
-
+        // 使用唯一临时名，避免多个保存事件并发时互相抢 settings.json.tmp。
+        var tmp = path + "." + Environment.ProcessId + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            if (File.Exists(path))
+            File.WriteAllText(tmp, json, new UTF8Encoding(false));
+
+            try
             {
-                File.Replace(tmp, path, null);
+                if (File.Exists(path))
+                {
+                    File.Replace(tmp, path, null);
+                }
+                else
+                {
+                    File.Move(tmp, path);
+                }
             }
-            else
+            catch
             {
-                File.Move(tmp, path);
+                // 跨卷/权限等场景回退为覆盖复制。
+                File.Copy(tmp, path, overwrite: true);
             }
         }
-        catch
+        finally
         {
-            // 跨卷/权限等场景回退为覆盖复制。
-            File.Copy(tmp, path, overwrite: true);
-            try { File.Delete(tmp); } catch { /* ignore */ }
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* ignore */ }
         }
     }
 

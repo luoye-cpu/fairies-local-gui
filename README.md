@@ -1,6 +1,6 @@
 # Fairies Local GUI (unofficial)
 
-**Version: 0.1.1**
+**Version: 0.1.2**
 
 **Unofficial** local PR pre-review GUI for [Fairies](https://code.ffmpeg.org/michaelni/Fairies). Not affiliated with or endorsed by michaelni, Fairies, or FFmpeg.
 
@@ -17,7 +17,7 @@ The GUI does not post comments, change labels, or otherwise write to Forgejo. It
 - API address, API key, and model are manual inputs; no provider or model presets are bundled.
 - Model list and capabilities are fetched from the selected API's `GET /models` endpoint; missing capability fields are shown as `未知` (not guessed).
 - Dynamic model dropdown that can be refreshed at any time.
-- Local user settings are persisted to `%APPDATA%\FairiesLocalGui\settings.json`.
+- Local user settings are persisted to `%APPDATA%\FairiesLocalGui\settings.json`; if that location is not writable, the GUI falls back to `%LOCALAPPDATA%\FairiesLocalGui\settings.json` or `t/fairies-local/settings.json`.
 - API key persistence is optional and protected with Windows DPAPI (CurrentUser); plaintext keys are never written.
 - PR/review output is saved under `t/fairies-local/reviews/` by default.
 
@@ -65,7 +65,7 @@ or place Fairies at `_research/Fairies`.
 
 ## Settings
 
-- Path: `%APPDATA%\FairiesLocalGui\settings.json`
+- Path: `%APPDATA%\FairiesLocalGui\settings.json`; fallback: `%LOCALAPPDATA%\FairiesLocalGui\settings.json` or `t/fairies-local/settings.json` when the primary is not writable.
 - Saved: API type/address, model ID, repo path, author, PR state, effort, project facts file, DryRun flag, and the optional DPAPI-protected API key.
 - Delete the file to reset settings.
 - `FAIRIES_GUI_SETTINGS_PATH` can override the settings path for portable/testing use.
