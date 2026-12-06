@@ -480,12 +480,12 @@ public partial class MainWindow : Window
         if (PrGrid.SelectedItem is PrListItem pr)
         {
             PrDetailText.Text =
-                $"标题：{pr.Title}\n" +
-                $"编号：#{pr.Number}\n" +
+                $"{Loc.T("标题：")}{pr.Title}\n" +
+                $"{Loc.T("编号：")}#{pr.Number}\n" +
                 $"head：{pr.HeadSha}\n" +
                 $"base：{pr.BaseRef}\n" +
-                $"变更行数：{pr.ChangesDisplay}\n" +
-                $"更新时间：{pr.UpdatedAt}\n" +
+                $"{Loc.T("变更行数：")}{pr.ChangesDisplay}\n" +
+                $"{Loc.T("更新时间：")}{pr.UpdatedAt}\n" +
                 $"URL：{pr.HtmlUrl}";
         }
     }
@@ -682,14 +682,14 @@ public partial class MainWindow : Window
     {
         if (verdict == null)
         {
-            VerdictClassText.Text = "无法解析";
+            VerdictClassText.Text = Loc.T("无法解析");
             VerdictClassText.Foreground = Brushes.DimGray;
             VerdictMessageBox.Text = raw ?? string.Empty;
             return;
         }
 
         var cls = verdict.Classification ?? string.Empty;
-        VerdictClassText.Text = string.IsNullOrEmpty(cls) ? "（空）" : cls;
+        VerdictClassText.Text = string.IsNullOrEmpty(cls) ? Loc.T("（空）") : cls;
         VerdictClassText.Foreground = cls switch
         {
             "approve" => Brushes.Green,
@@ -1218,18 +1218,18 @@ public partial class MainWindow : Window
 
         if (auto)
         {
-            ModelSourceText.Text = "自动拉取模型…";
+            ModelSourceText.Text = Loc.T("自动拉取模型…");
         }
         else
         {
             RefreshModelsButton.IsEnabled = false;
-            ModelSourceText.Text = "拉取中…";
+            ModelSourceText.Text = Loc.T("拉取中…");
         }
 
         var baseUrl = (ApiBaseUrlText.Text ?? string.Empty).Trim();
         if (baseUrl.Length == 0)
         {
-            ModelSourceText.Text = "请先填写 API 地址";
+            ModelSourceText.Text = Loc.T("请先填写 API 地址");
             if (!auto)
             {
                 ReportWarning("请先填写 API 地址再拉取模型。");
@@ -1253,7 +1253,7 @@ public partial class MainWindow : Window
                 ModelBox.ItemsSource = null;
                 ModelBox.SelectedItem = null;
                 ModelDetailText.Text = string.Empty;
-                ModelSourceText.Text = "API 未返回模型";
+                ModelSourceText.Text = Loc.T("API 未返回模型");
                 Log($"模型拉取返回空列表（provider={catalogProvider}）。");
                 return;
             }
@@ -1268,7 +1268,7 @@ public partial class MainWindow : Window
             ShowModelDetail((ModelBox.SelectedItem as ModelInfo)?.Id);
 
             var stamp = DateTime.Now.ToString("HH:mm:ss");
-            ModelSourceText.Text = $"API 拉取（{ids.Count} 个，{stamp}）";
+            ModelSourceText.Text = Loc.Current == AppLanguage.English ? $"API fetched ({ids.Count}, {stamp})" : $"API 拉取（{ids.Count} 个，{stamp}）";
             Log($"模型列表已更新：provider={catalogProvider} base_url={baseUrl} count={ids.Count}（{stamp}）。");
         }
         catch (OperationCanceledException)
@@ -1277,7 +1277,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ModelSourceText.Text = "刷新失败：" + ex.Message + "（保留上次列表）";
+            ModelSourceText.Text = Loc.T("刷新失败：") + ex.Message + Loc.T("（保留上次列表）");
             Log("模型拉取失败：" + ex.Message);
             // 保留当前候选项，不改动 ModelBox.ItemsSource。
         }
