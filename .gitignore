@@ -1,0 +1,16 @@
+# runtime/build outputs
+t/
+_scratch/
+**/bin/
+**/obj/
+**/__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+
+# local settings/results
+settings.json
+t/fairies-local/reviews/
+*.log

@@ -1,0 +1,401 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace FairiesLocalGui.Avalonia;
+
+/// <summary>从 <see cref="AppContext.BaseDirectory"/> 向上定位工作区根（含 <c>TEST/fairies-local</c>）。</summary>
+public static class WorkspaceLocator
+{
+    public static string? FindWorkspaceRoot()
+    {
+        var dir = AppContext.BaseDirectory;
+        for (var i = 0; i < 12 && !string.IsNullOrEmpty(dir); i++)
+        {
+            if (Directory.Exists(Path.Combine(dir, "TEST", "fairies-local")))
+            {
+                return dir;
+            }
+
+            dir = Path.GetDirectoryName(dir.TrimEnd(Path.DirectorySeparatorChar));
+        }
+
+        return null;
+    }
+}
+
+/// <summary>JSON 抽取工具：后端的 stdout 可能混有进度/日志行，需从中抠出 JSON 片段。</summary>
+public static class JsonUtil
+{
+    public static string Extract(string text, char open)
+    {
+        var close = open == '[' ? ']' : '}';
+        var start = text.IndexOf(open);
+        var end = text.LastIndexOf(close);
+        if (start < 0 || end <= start)
+        {
+            throw new InvalidOperationException("后端未返回可解析的 JSON：" + Truncate(text, 400));
+        }
+
+        return text.Substring(start, end - start + 1);
+    }
+
+    public static string? TryExtract(string text, char open)
+    {
+        try
+        {
+            return Extract(text, open);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string Truncate(string s, int n) => s.Length <= n ? s : s.Substring(0, n) + "…";
+}
+
+
+/// <summary>
+/// 驱动 Python 后端：定位脚本/解释器、生成 request、调用审查、流式读取输出。
+/// 所有方法均为异步，且支持通过 <see cref="CancellationToken"/> 终止整个进程树。
+/// </summary>
+public sealed class BackendService
+{
+    public string WorkspaceRoot { get; }
+    public string LocalDir { get; }
+    public string PythonPath { get; }
+
+    public string LocalPrReviewScript => Path.Combine(LocalDir, "local_pr_review.py");
+    public string LocalReviewEntryScript => Path.Combine(LocalDir, "local_review_entry.py");
+    public string ModelCatalogScript => Path.Combine(LocalDir, "model_catalog.py");
+    public string ReviewsDir => Path.Combine(WorkspaceRoot, "t", "fairies-local", "reviews");
+
+    public BackendService()
+    {
+        WorkspaceRoot = WorkspaceLocator.FindWorkspaceRoot()
+            ?? throw new InvalidOperationException(
+                "找不到工作区根（向上未发现 TEST/fairies-local 目录）。请确认程序位于工作区内运行。");
+
+        LocalDir = Path.Combine(WorkspaceRoot, "TEST", "fairies-local");
+        var venv = Path.Combine(WorkspaceRoot, "t", "fairies-local", "venv", "Scripts", "python.exe");
+        PythonPath = File.Exists(venv) ? venv : "python";
+
+        if (!File.Exists(LocalPrReviewScript))
+        {
+            throw new FileNotFoundException("后端脚本不存在：local_pr_review.py", LocalPrReviewScript);
+        }
+
+        if (!File.Exists(LocalReviewEntryScript))
+        {
+            throw new FileNotFoundException("后端脚本不存在：local_review_entry.py", LocalReviewEntryScript);
+        }
+    }
+
+    /// <summary>列出作者的 PR（调用 <c>--list-prs</c>）。</summary>
+    public async Task<List<PrListItem>> ListPrsAsync(
+        string author, string forgeRepo, string state, CancellationToken ct)
+    {
+        var psi = BuildPsi();
+        psi.ArgumentList.Add(LocalPrReviewScript);
+        psi.ArgumentList.Add("--list-prs");
+        psi.ArgumentList.Add("--author");
+        psi.ArgumentList.Add(author);
+        psi.ArgumentList.Add("--forge-repo");
+        psi.ArgumentList.Add(forgeRepo);
+        psi.ArgumentList.Add("--state");
+        psi.ArgumentList.Add(state);
+
+        var (code, stdout, stderr) = await RunCaptureAsync(psi, null, ct);
+        if (code != 0)
+        {
+            throw new InvalidOperationException($"--list-prs 退出码 {code}：{FirstLine(stderr, stdout)}");
+        }
+
+        var json = JsonUtil.Extract(stdout, '[');
+        return JsonSerializer.Deserialize<List<PrListItem>>(json) ?? new List<PrListItem>();
+    }
+
+    /// <summary>针对指定 PR 生成 wrapper stdin 的 request JSON。</summary>
+    public async Task GenerateRequestAsync(
+        string repo, int prNumber, string author, string forgeRepo, string outputPath, CancellationToken ct)
+    {
+        var psi = BuildPsi();
+        psi.ArgumentList.Add(LocalPrReviewScript);
+        psi.ArgumentList.Add("--repo");
+        psi.ArgumentList.Add(repo);
+        psi.ArgumentList.Add("--pr");
+        psi.ArgumentList.Add(prNumber.ToString());
+        psi.ArgumentList.Add("--author");
+        psi.ArgumentList.Add(author);
+        psi.ArgumentList.Add("--forge-repo");
+        psi.ArgumentList.Add(forgeRepo);
+        psi.ArgumentList.Add("--output");
+        psi.ArgumentList.Add(outputPath);
+
+        var (code, stdout, stderr) = await RunCaptureAsync(psi, null, ct);
+        if (code != 0)
+        {
+            throw new InvalidOperationException($"local_pr_review.py 退出码 {code}：{FirstLine(stderr, stdout)}");
+        }
+    }
+
+    /// <summary>
+    /// 调用 <c>local_review_entry.py</c>：request 文件内容经 stdin 喂入，
+    /// 逐行读取 stdout/stderr（实时回调），返回退出码与完整 stdout。
+    /// </summary>
+    public async Task<(int code, string stdout)> RunReviewAsync(
+        string repoRoot,
+        string model,
+        string? projectFactsFile,
+        string requestPath,
+        IReadOnlyDictionary<string, string> extraEnv,
+        Action<string> onLog,
+        CancellationToken ct)
+    {
+        var psi = BuildPsi();
+        psi.ArgumentList.Add(LocalReviewEntryScript);
+        psi.ArgumentList.Add("--repo-root");
+        psi.ArgumentList.Add(repoRoot);
+        psi.ArgumentList.Add("--model");
+        psi.ArgumentList.Add(model);
+        if (!string.IsNullOrWhiteSpace(projectFactsFile))
+        {
+            psi.ArgumentList.Add("--project-facts-file");
+            psi.ArgumentList.Add(projectFactsFile!);
+        }
+
+        foreach (var kv in extraEnv)
+        {
+            psi.Environment[kv.Key] = kv.Value;
+        }
+
+        var requestText = await File.ReadAllTextAsync(requestPath, ct);
+
+        using var proc = new Process { StartInfo = psi };
+        using var reg = ct.Register(() => TryKill(proc));
+        if (!proc.Start())
+        {
+            throw new InvalidOperationException("无法启动 Python 进程（Start 返回 false）。");
+        }
+
+        var stdoutBuf = new StringBuilder();
+
+        var outTask = Task.Run(async () =>
+        {
+            while (true)
+            {
+                var line = await proc.StandardOutput.ReadLineAsync();
+                if (line == null)
+                {
+                    break;
+                }
+
+                stdoutBuf.AppendLine(line);
+                onLog("[stdout] " + line);
+            }
+        });
+
+        var errTask = Task.Run(async () =>
+        {
+            while (true)
+            {
+                var line = await proc.StandardError.ReadLineAsync();
+                if (line == null)
+                {
+                    break;
+                }
+
+                onLog(line);
+            }
+        });
+
+        await proc.StandardInput.WriteAsync(requestText);
+        proc.StandardInput.Close();
+
+        try
+        {
+            await proc.WaitForExitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            TryKill(proc);
+            try
+            {
+                await Task.WhenAll(outTask, errTask);
+            }
+            catch
+            {
+                // 取消路径下吞掉读流异常。
+            }
+
+            throw;
+        }
+
+        await Task.WhenAll(outTask, errTask);
+        return (proc.ExitCode, stdoutBuf.ToString());
+    }
+
+    /// <summary>
+    /// 调用 <c>model_catalog.py</c> 拉取指定 provider 的模型列表。
+    /// API key 只通过子进程环境变量注入（不放命令行）；失败抛含后端 error 的异常。
+    /// </summary>
+    public async Task<List<ModelInfo>> FetchModelsAsync(
+        string providerSpec, string? baseUrl, string? apiKey, string apiKeyEnvVar, CancellationToken ct)
+    {
+        if (!File.Exists(ModelCatalogScript))
+        {
+            throw new FileNotFoundException("后端脚本不存在：model_catalog.py", ModelCatalogScript);
+        }
+
+        var psi = BuildPsi();
+        psi.ArgumentList.Add(ModelCatalogScript);
+        psi.ArgumentList.Add("--provider");
+        psi.ArgumentList.Add(providerSpec);
+        if (!string.IsNullOrEmpty(baseUrl))
+        {
+            psi.ArgumentList.Add("--base-url");
+            psi.ArgumentList.Add(baseUrl!);
+        }
+        if (!string.IsNullOrEmpty(apiKeyEnvVar))
+        {
+            psi.ArgumentList.Add("--api-key-env");
+            psi.ArgumentList.Add(apiKeyEnvVar);
+            if (!string.IsNullOrEmpty(apiKey))
+            {
+                psi.Environment[apiKeyEnvVar] = apiKey!;
+            }
+        }
+
+        var (code, stdout, stderr) = await RunCaptureAsync(psi, null, ct);
+        var json = JsonUtil.TryExtract(stdout, '{');
+        ModelCatalogResponse? response = null;
+        if (json != null)
+        {
+            try
+            {
+                response = JsonSerializer.Deserialize<ModelCatalogResponse>(json);
+            }
+            catch
+            {
+                response = null;
+            }
+        }
+
+        if (code != 0 || response?.Error != null)
+        {
+            var statusPart = response?.Status is int status ? $"（HTTP {status}）" : string.Empty;
+            var message = response?.Error ?? FirstLine(stderr, stdout);
+            throw new InvalidOperationException($"拉取模型失败{statusPart}：{message}");
+        }
+
+        return response?.Models ?? new List<ModelInfo>();
+    }
+
+    private ProcessStartInfo BuildPsi()
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = PythonPath,
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            WorkingDirectory = WorkspaceRoot,
+            StandardOutputEncoding = new UTF8Encoding(false),
+            StandardErrorEncoding = new UTF8Encoding(false),
+            StandardInputEncoding = new UTF8Encoding(false),
+        };
+
+        // 强制 Python 以 UTF-8 处理 stdio，避免中文 locale 下解码错位。
+        psi.Environment["PYTHONUTF8"] = "1";
+        psi.Environment["PYTHONIOENCODING"] = "utf-8";
+
+        // 本机 git 默认不在 PATH，补上（与 run-local-review.ps1 一致）。
+        const string gitCmd = @"C:\Program Files\Git\cmd";
+        if (Directory.Exists(gitCmd))
+        {
+            var path = psi.Environment.TryGetValue("PATH", out var p) && !string.IsNullOrEmpty(p)
+                ? p
+                : (Environment.GetEnvironmentVariable("PATH") ?? string.Empty);
+            if (!path.Split(';').Contains(gitCmd, StringComparer.OrdinalIgnoreCase))
+            {
+                psi.Environment["PATH"] = gitCmd + ";" + path;
+            }
+        }
+
+        return psi;
+    }
+
+    private static async Task<(int code, string stdout, string stderr)> RunCaptureAsync(
+        ProcessStartInfo psi, string? stdinText, CancellationToken ct)
+    {
+        using var proc = new Process { StartInfo = psi };
+        using var reg = ct.Register(() => TryKill(proc));
+        if (!proc.Start())
+        {
+            throw new InvalidOperationException("无法启动 Python 进程（Start 返回 false）。");
+        }
+
+        var outTask = proc.StandardOutput.ReadToEndAsync();
+        var errTask = proc.StandardError.ReadToEndAsync();
+
+        if (!string.IsNullOrEmpty(stdinText))
+        {
+            await proc.StandardInput.WriteAsync(stdinText);
+        }
+
+        proc.StandardInput.Close();
+
+        try
+        {
+            await proc.WaitForExitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            TryKill(proc);
+            throw;
+        }
+
+        return (proc.ExitCode, await outTask, await errTask);
+    }
+
+    private static void TryKill(Process proc)
+    {
+        try
+        {
+            if (!proc.HasExited)
+            {
+                proc.Kill(entireProcessTree: true);
+            }
+        }
+        catch
+        {
+            // 进程可能已退出，忽略。
+        }
+    }
+
+    private static string FirstLine(params string[] texts)
+    {
+        foreach (var t in texts)
+        {
+            if (string.IsNullOrWhiteSpace(t))
+            {
+                continue;
+            }
+
+            var s = t.Trim();
+            var idx = s.IndexOf('\n');
+            return idx > 0 ? s.Substring(0, idx).Trim() : s;
+        }
+
+        return "(无输出)";
+    }
+}

@@ -1,0 +1,236 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="FairiesLocalGui.Avalonia.MainWindow"
+        Title="Fairies 本地预审（Avalonia）"
+        Width="1280" Height="860"
+        WindowStartupLocation="CenterScreen"
+        Opened="Window_Opened" Closing="Window_Closing">
+    <Grid Margin="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="240"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- 仓库路径 -->
+        <Grid Grid.Row="0" Margin="0,0,0,6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="仓库路径：" VerticalAlignment="Center"/>
+            <TextBox Grid.Column="1" x:Name="RepoPathBox" Height="30" Margin="4,0"
+                     PlaceholderText="选择本地 FFmpeg clone 路径" VerticalContentAlignment="Center"/>
+            <Button Grid.Column="2" x:Name="BrowseRepoButton" Content="浏览…" Width="80" Height="30"
+                    Click="BrowseRepoButton_Click"/>
+        </Grid>
+
+        <!-- 作者 / 状态 / 刷新 -->
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,6">
+            <TextBlock Text="作者：" VerticalAlignment="Center"/>
+            <TextBox x:Name="AuthorBox" Width="140" Height="30" Margin="4,0,16,0"
+                     PlaceholderText="Forgejo 用户名" VerticalContentAlignment="Center"/>
+            <TextBlock Text="状态：" VerticalAlignment="Center"/>
+            <ComboBox x:Name="StateCombo" Width="110" Height="30" Margin="4,0,16,0"/>
+            <Button x:Name="RefreshButton" Content="刷新我的 PR" Width="120" Height="30"
+                    Click="RefreshButton_Click"/>
+        </StackPanel>
+
+        <!-- 主区 -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="8"/>
+                <ColumnDefinition Width="440"/>
+            </Grid.ColumnDefinitions>
+
+            <Grid Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="2.2*"/>
+                    <RowDefinition Height="1*"/>
+                </Grid.RowDefinitions>
+                <DataGrid x:Name="PrGrid" Grid.Row="0"
+                          AutoGenerateColumns="False" IsReadOnly="True"
+                          SelectionMode="Single"
+                          SelectionChanged="PrGrid_SelectionChanged">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="编号" Binding="{Binding Number}" Width="64"/>
+                        <DataGridTextColumn Header="标题" Binding="{Binding Title}" Width="*"/>
+                        <DataGridTextColumn Header="状态" Binding="{Binding State}" Width="80"/>
+                        <DataGridTextColumn Header="head SHA" Binding="{Binding HeadShaShort}" Width="130"/>
+                        <DataGridTextColumn Header="更新时间" Binding="{Binding UpdatedAt}" Width="170"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+                <Border Grid.Row="1" Margin="0,6,0,0" BorderBrush="#DDDDDD" BorderThickness="1" Padding="8">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <TextBlock x:Name="PrDetailText" Text="尚未选择 PR。" TextWrapping="Wrap" FontSize="12"/>
+                    </ScrollViewer>
+                </Border>
+            </Grid>
+
+            <Border Grid.Column="2" BorderBrush="#DDDDDD" BorderThickness="1" Padding="8">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="审查设置" FontWeight="Bold" FontSize="14" Margin="0,0,0,8"/>
+
+                        <TextBlock Text="API"/>
+                        <Border Background="#E4E4E7" CornerRadius="6" Padding="3" Margin="0,2,0,4">
+                            <StackPanel Orientation="Horizontal">
+                                <ToggleButton x:Name="OpenAIApiButton" Content="OpenAI" Tag="OpenAI"
+                                              FontSize="11" Padding="7,4" Margin="0,0,2,0"
+                                              Click="ApiTypeButton_Click"/>
+                                <ToggleButton x:Name="ResponsesApiButton" Content="Responses" Tag="Responses"
+                                              FontSize="11" Padding="7,4" Margin="0,0,2,0"
+                                              Click="ApiTypeButton_Click"/>
+                                <ToggleButton x:Name="AnthropicApiButton" Content="Anthropic" Tag="Anthropic"
+                                              FontSize="11" Padding="7,4" Margin="0,0,2,0"
+                                              Click="ApiTypeButton_Click"/>
+                                <ToggleButton x:Name="GeminiApiButton" Content="Gemini" Tag="Gemini"
+                                              FontSize="11" Padding="7,4" Margin="0,0,2,0"
+                                              Click="ApiTypeButton_Click"/>
+                                <ToggleButton x:Name="SystemOneApiButton" Content="System One" Tag="SystemOne"
+                                              FontSize="11" Padding="7,4"
+                                              Click="ApiTypeButton_Click"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock x:Name="ApiTypeDescriptionText" FontSize="11" Foreground="#666666"
+                                   TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+
+                        <TextBlock Text="API 地址（可手动输入）"/>
+                        <TextBox x:Name="ApiBaseUrlText" Height="28" Margin="0,2,0,6"
+                                 PlaceholderText="http://127.0.0.1:7777/v1"
+                                 VerticalContentAlignment="Center" FontSize="11" Foreground="#555555"
+                                 LostFocus="ApiBaseUrlText_LostFocus"/>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="RefreshModelsButton" Grid.Column="0" Content="刷新模型列表"
+                                    Height="28" Padding="8,0" Margin="0,0,8,0"
+                                    Click="RefreshModelsButton_Click"/>
+                            <TextBlock x:Name="ModelSourceText" Grid.Column="1" Text="未拉取"
+                                       FontSize="11" Foreground="#666666" VerticalAlignment="Center"
+                                       TextWrapping="Wrap"/>
+                        </Grid>
+
+                        <TextBlock Text="Model（下拉，来自 API）"/>
+                        <ComboBox x:Name="ModelBox" Height="30" Margin="0,2,0,6"
+                                  PlaceholderText="先刷新模型列表再选择"
+                                  HorizontalAlignment="Stretch"
+                                  SelectionChanged="ModelBox_SelectionChanged">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding DisplayText}"/>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <TextBlock x:Name="ModelDetailText" Text="" FontSize="11" Foreground="#666666"
+                                   TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                        <TextBlock Text="Effort"/>
+                        <ComboBox x:Name="EffortCombo" Height="30" Margin="0,2,0,8"
+                                  SelectionChanged="EffortCombo_SelectionChanged"/>
+
+                        <TextBlock Text="API Key（留空=使用进程环境变量）"/>
+                        <Grid Margin="0,2,0,2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="ApiKeyBox" Grid.Column="0" Height="30" Margin="0,0,6,0"
+                                     PasswordChar="●" VerticalContentAlignment="Center"/>
+                            <Button x:Name="ApplyKeyButton" Grid.Column="1" Content="应用本次会话"
+                                    Height="30" Padding="8,0" Click="ApplyKeyButton_Click"/>
+                        </Grid>
+                        <TextBlock x:Name="ApiKeyVarText" FontSize="11" Foreground="#666666"
+                                   Margin="0,0,0,4" Text="OPENAI_API_KEY"/>
+                        <CheckBox x:Name="SaveApiKeyCheck" Content="保存 API Key（DPAPI 加密，仅当前用户）"
+                                  IsChecked="True" Margin="0,0,0,2" Click="SaveApiKeyCheck_Click"/>
+                        <TextBlock x:Name="SettingsHintText"
+                                   Text="设置自动保存到 %APPDATA%\FairiesLocalGui\settings.json"
+                                   FontSize="10" Foreground="#999999" Margin="0,0,0,8" TextWrapping="Wrap"/>
+
+                        <TextBlock Text="项目事实文件（可留空，自动读 repo 的 fairy/project_facts.md）"
+                                   TextWrapping="Wrap"/>
+                        <Grid Margin="0,2,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="ProjectFactsBox" Grid.Column="0" Height="30" Margin="0,0,6,0"
+                                     VerticalContentAlignment="Center"/>
+                            <Button x:Name="BrowseFactsButton" Grid.Column="1" Content="浏览…"
+                                    Height="30" Width="72" Click="BrowseFactsButton_Click"/>
+                        </Grid>
+
+                        <CheckBox x:Name="DryRunCheck" Content="DryRun：只生成 request，不调用模型"
+                                  IsChecked="True" Margin="0,0,0,8" Click="DryRunCheck_Click"/>
+
+                        <WrapPanel Margin="0,0,0,8">
+                            <Button x:Name="GenerateButton" Content="生成请求" Width="92" Height="30"
+                                    Margin="0,0,8,8" Click="GenerateButton_Click"/>
+                            <Button x:Name="ReviewButton" Content="开始审查" Width="92" Height="30"
+                                    Margin="0,0,8,8" Click="ReviewButton_Click"/>
+                            <Button x:Name="CancelButton" Content="取消" Width="70" Height="30"
+                                    Margin="0,0,8,8" IsEnabled="False" Click="CancelButton_Click"/>
+                            <Button x:Name="OpenOutputButton" Content="打开输出目录" Height="30"
+                                    Padding="8,0" Margin="0,0,0,8" Click="OpenOutputButton_Click"/>
+                        </WrapPanel>
+
+                        <TextBlock Text="输出目录：" FontSize="11" Foreground="#666666"/>
+                        <TextBlock x:Name="OutputDirText" Text="（尚未生成）" FontSize="11"
+                                   Foreground="#666666" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
+        <!-- 结果区 -->
+        <Grid Grid.Row="3" Margin="0,8,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.1*"/>
+                <ColumnDefinition Width="8"/>
+                <ColumnDefinition Width="1*"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" BorderBrush="#DDDDDD" BorderThickness="1" Padding="8">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,6">
+                        <TextBlock Text="Verdict 分类：" FontWeight="Bold" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="VerdictClassText" Text="（无）" FontWeight="Bold"
+                                   FontSize="14" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <TextBox x:Name="VerdictMessageBox" Grid.Row="1" IsReadOnly="True" TextWrapping="Wrap"
+                             AcceptsReturn="True" ScrollViewer.VerticalScrollBarVisibility="Auto" FontSize="12"/>
+                </Grid>
+            </Border>
+
+            <Border Grid.Column="2" BorderBrush="#DDDDDD" BorderThickness="1" Padding="8">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Text="日志（stderr / 状态）" FontWeight="Bold" Margin="0,0,0,6"/>
+                    <TextBox x:Name="LogBox" Grid.Row="1" IsReadOnly="True" TextWrapping="NoWrap"
+                             AcceptsReturn="True" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             ScrollViewer.HorizontalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11"/>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 状态栏 -->
+        <Border Grid.Row="4" Margin="0,8,0,0" BorderBrush="#CCCCCC" BorderThickness="0,1,0,0" Padding="0,4,0,0">
+            <TextBlock x:Name="StatusText" Text="空闲" FontSize="12"/>
+        </Border>
+    </Grid>
+</Window>

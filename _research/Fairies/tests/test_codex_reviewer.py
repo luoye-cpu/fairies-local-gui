@@ -1,0 +1,798 @@
+"""
+/*
+ * Copyright (C) 2026 Michael Niedermayer
+ *
+ * This file is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ *
+ * This file is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * Additional permission:
+ *
+ * Michael Niedermayer is permitted to relicense this file, in whole or
+ * in part, under any version of the GNU General Public License, the GNU
+ * Affero General Public License, or the GNU Lesser General Public License
+ * published by the Free Software Foundation.
+ *
+ * This additional permission is personal to Michael Niedermayer.  It is
+ * not transferable and does not grant any other person permission to
+ * relicense this file under a different license.
+ *
+ * This additional permission may be removed from modified copies of this
+ * file.  Removal of this additional permission does not affect the
+ * licensing of the file under the GNU General Public License version 2.
+ */
+
+CodexReviewer: command construction, event parsing, run() behavior."""
+
+import argparse
+import contextlib
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import calendar
+import sys
+import time
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import cli_reviewer
+import codex_reviewer
+import concurrency
+import podman_host
+import review_pipeline
+from test_cli_container import MACHINES, ROLE, FakeCliContainer, make_ctx
+from test_retry_backoff import isolate
+from cli_reviewer import CliAuthFailed
+from codex_reviewer import (
+    CodexReviewer,
+    CodexTurnFailed,
+    build_codex_exec_command,
+    resolve_web_search,
+    summarize_codex_events,
+)
+from llm_review_api import (BadModelOutput, BranchCollectionFailed, QuotaExhausted,
+                            ProviderContentFlagged)
+
+CODEX_HOST = podman_host.parse_shell_host("fairy@codexbox")
+
+
+_CATALOG_JSON = json.dumps({"models": [{"slug": "gpt-5.6-sol"}]})
+
+
+def _codex_home_with_auth(**files) -> str:
+    """A temp CODEX_HOME containing auth.json (+ optional extra files)."""
+    home = tempfile.mkdtemp(prefix="codex-home-")
+    Path(home, "auth.json").write_text('{"tokens": {}}', encoding="utf-8")
+    for name, content in files.items():
+        Path(home, name).write_text(content, encoding="utf-8")
+    return home
+
+
+def _codex_home_ready(**files) -> str:
+    """A CODEX_HOME a pass can run from: auth.json plus a models_cache.json
+    carrying the test model."""
+    return _codex_home_with_auth(
+        **{"models_cache.json": _CATALOG_JSON, **files})
+
+
+class BuildCommandTests(unittest.TestCase):
+    def _cmd(self, **kwargs):
+        defaults = dict(
+            codex_bin="codex", model="gpt-5.6-sol", effort="xhigh",
+            scratch_dir="/tmp/s", schema_path="/tmp/s/schema.json",
+            last_message_path="/tmp/s/last.json",
+            bridge_args=["/run/fairy/mcp_shell_bridge.py",
+                         "--socket", "/run/fairy/shell.sock",
+                         "--machine", "x86_64", "--machine", "arm64"],
+        )
+        defaults.update(kwargs)
+        return build_codex_exec_command(**defaults)
+
+    def test_zero_local_execution_flag_set(self) -> None:
+        cmd = self._cmd()
+        joined = " ".join(cmd)
+        self.assertIn("features.shell_tool=false", cmd)
+        self.assertIn("--sandbox danger-full-access", joined)
+        self.assertIn("features.shell_tool=false", cmd)
+        self.assertIn("features.unified_exec=false", cmd)
+        self.assertIn("features.apps=false", cmd)
+        self.assertIn("analytics.enabled=false", cmd)
+        self.assertIn('web_search="cached"', cmd)
+        self.assertIn("--skip-git-repo-check", cmd)
+        self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", cmd)
+        self.assertNotIn("--yolo", cmd)
+
+    def test_web_search_mode_is_emitted(self) -> None:
+        self.assertIn('web_search="live"',
+                      self._cmd(web_search="live"))
+        self.assertIn('web_search="disabled"',
+                      self._cmd(web_search="disabled"))
+
+    def test_verbosity_and_reasoning_summary_emitted(self) -> None:
+        cmd = self._cmd(verbosity="high", reasoning_summary="detailed")
+        self.assertIn('model_verbosity="high"', cmd)
+        self.assertIn('model_reasoning_summary="detailed"', cmd)
+        bare = self._cmd()
+        self.assertFalse(any("model_verbosity" in c for c in bare))
+        self.assertFalse(any("model_reasoning_summary" in c for c in bare))
+
+    def test_prompt_comes_from_stdin(self) -> None:
+        self.assertEqual("-", self._cmd()[-1])
+
+    def test_mcp_shell_config_present_with_socket(self) -> None:
+        cmd = self._cmd()
+        joined = " ".join(cmd)
+        self.assertIn('mcp_servers.shell.default_tools_approval_mode="approve"', cmd)
+        self.assertIn("mcp_servers.shell.command=", joined)
+        args_value = next(
+            c for c in cmd if c.startswith("mcp_servers.shell.args="))
+        bridge_args = json.loads(args_value.partition("=")[2])
+        self.assertIn("--socket", bridge_args)
+        self.assertEqual(
+            ["x86_64", "arm64"],
+            [bridge_args[i + 1] for i, a in enumerate(bridge_args)
+             if a == "--machine"],
+        )
+
+    def test_no_mcp_config_without_bridge(self) -> None:
+        cmd = self._cmd(bridge_args=None)
+        self.assertFalse(any("mcp_servers" in c for c in cmd))
+
+    def test_effort_flag_only_when_set(self) -> None:
+        self.assertIn('model_reasoning_effort="xhigh"', self._cmd())
+        self.assertFalse(any(
+            "model_reasoning_effort" in c for c in self._cmd(effort=None)))
+
+    def test_unified_exec_pinned_off(self) -> None:
+        self.assertIn("features.unified_exec=false", self._cmd())
+
+    def test_catalog_override_flag_only_when_path_given(self) -> None:
+        self.assertNotIn("model_catalog_json", " ".join(self._cmd()))
+        cmd = self._cmd(catalog_override_path="/tmp/s/hardened_catalog.json")
+        self.assertIn("model_catalog_json=/tmp/s/hardened_catalog.json", cmd)
+
+
+class WebSearchModeTests(unittest.TestCase):
+    def test_resolve_maps_flag_to_mode(self) -> None:
+        self.assertEqual("disabled", resolve_web_search("off"))
+        self.assertEqual("live", resolve_web_search("live"))
+        self.assertEqual("cached", resolve_web_search("cached"))
+
+    def test_invalid_mode_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            CodexReviewer("m", name="codex:m", role=ROLE, host=CODEX_HOST,
+                          web_search="sometimes")
+
+    def _prompt_features(self, web_search):
+        reviewer = CodexReviewer("m", name="codex:m", role=ROLE,
+                                 host=CODEX_HOST, web_search=web_search)
+        with mock.patch.object(cli_reviewer, "generate_llm_prompt",
+                               return_value="DEV") as gen:
+            reviewer._build_prompt(make_ctx(), False)
+        return gen.call_args.kwargs["features"]
+
+    def test_web_search_feature_tracks_mode(self) -> None:
+        self.assertNotIn("web_search", self._prompt_features("disabled"))
+        self.assertIn("web_search", self._prompt_features("live"))
+        self.assertIn("web_search", self._prompt_features("cached"))
+
+
+class EventParsingTests(unittest.TestCase):
+    def test_usage_and_errors_extracted(self) -> None:
+        jsonl = "\n".join([
+            json.dumps({"type": "thread.started", "thread_id": "t1"}),
+            "codex banner line",
+            json.dumps({"type": "turn.completed",
+                        "usage": {"input_tokens": 100, "output_tokens": 7}}),
+            json.dumps({"type": "turn.failed",
+                        "error": {"message": "boom"}}),
+        ])
+        usage, error_text = summarize_codex_events(jsonl)
+        self.assertEqual({"input_tokens": 100, "output_tokens": 7}, usage)
+        self.assertIn("boom", error_text)
+
+    def test_tolerates_unknown_shapes(self) -> None:
+        usage, error_text = summarize_codex_events("[1,2]\n{}\nnot json\n")
+        self.assertEqual({}, usage)
+        self.assertEqual("", error_text)
+
+
+_USAGE_LIMIT_EVENT = (
+    '{"thread_id": "00000000-0000-0000-0000-000000000001", "type": "thread.started"}\n'
+    '{"type": "turn.started"}\n'
+    '{"message": "You\'ve hit your usage limit. Visit https://chatgpt.com/codex/settings/usage '
+    'to purchase more credits or try again at Aug 8th, 2099 3:34 AM.", "type": "error"}\n'
+    '{"error": {"message": "You\'ve hit your usage limit. Visit https://chatgpt.com/codex/settings/usage '
+    'to purchase more credits or try again at Aug 8th, 2099 3:34 AM."}, "type": "turn.failed"}\n'
+)
+
+
+class CodexReviewerRunTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.records = isolate(self)
+
+    def _reviewer(self, *, codex_home=None, **kw):
+        return CodexReviewer(
+            "gpt-5.6-sol", name="codex:gpt-5.6-sol", role=ROLE,
+            host=CODEX_HOST,
+            home=codex_home or _codex_home_ready(), **kw)
+
+    def _run(self, *, jsonl="", stderr="", returncode=0,
+             last_message='{"classification": "approve", "message": "ok"}',
+             ctx=None, on_run=None, reviewer=None, refreshed_auth=None,
+             channel_lost=False):
+        reviewer = reviewer or self._reviewer()
+        proc = subprocess.CompletedProcess(
+            [], returncode, stdout=jsonl, stderr=stderr)
+        self.container = FakeCliContainer(
+            proc, last_message, on_run=on_run, refreshed_auth=refreshed_auth)
+        with mock.patch.object(cli_reviewer, "CliContainer",
+                               return_value=self.container), \
+                mock.patch.object(cli_reviewer, "CliShellRelay") as relay:
+            relay.return_value.start.return_value = relay.return_value
+            relay.return_value.opened_sessions.return_value = \
+                getattr(self, "_relay_sessions", [])
+            if channel_lost:
+                relay.return_value.raise_if_channel_lost.side_effect = \
+                    podman_host.ContainerInfraError("shell relay channel closed")
+            return reviewer.run(ctx or make_ctx())
+
+    def test_validated_result_from_last_message(self) -> None:
+        result = self._run()
+        self.assertEqual("approve", result["classification"])
+        self.assertIn("the patch", self.container.input_text)
+        self.assertIn("Review the following PR.", self.container.input_text)
+
+    # a production codex run with a dummy thread_id
+    _REAL_EVENTS = (
+        '{"type":"thread.started","thread_id":"00000000-0000-0000-0000-000000000001"}\n'
+        '{"type":"turn.started"}\n'
+        '{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"{\\"route\\":\\"engage\\",\\"message\\":\\"\\",\\"reason\\":\\"The author pushed substantial force-pushed revisions after our May 3 review and stated that the previously identified issues were addressed; a fresh full review is warranted.\\",\\"prompt_injection\\":false,\\"requested_models\\":[],\\"requested_effort\\":null,\\"label_changes\\":[]}"}}\n'
+        '{"type":"turn.completed","usage":{"input_tokens":99767,"cached_input_tokens":0,"output_tokens":186,"reasoning_output_tokens":113}}\n'
+    )
+    _REAL_STDERR = (
+        "2026-07-18T19:42:29.206563Z ERROR rmcp::transport::worker: worker "
+        "quit with fatal: Transport channel closed, when "
+        "Client(HttpRequest(HttpRequest(\"http/request failed: error sending "
+        "request for url (https://host/backend-api/ps/mcp)\")))\n"
+    )
+
+    def test_debug_dump_matches_api_backend_format(self) -> None:
+        """One request/response JSONL per run, like openai:/anthropic:, not
+        loose prompt/events/stderr files."""
+        debug_dir = tempfile.mkdtemp(prefix="codex-dbg-")
+        ctx = make_ctx()
+        self._run(reviewer=self._reviewer(debug_dir=debug_dir),
+                  jsonl=self._REAL_EVENTS, stderr=self._REAL_STDERR, ctx=ctx)
+        (path,) = Path(debug_dir).iterdir()
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual({"request", "response", "wrapper_request"},
+                         set(payload))
+        response = payload["response"]
+        self.assertEqual(response["id"], path.name.removesuffix(".jsonl"))
+        self.assertRegex(response["id"], r"^codex-\d{8}-\d{6}-review$")
+        self.assertEqual(
+            [json.loads(line) for line in self._REAL_EVENTS.splitlines()],
+            response["events"])
+        self.assertEqual(self._REAL_STDERR, response["stderr"])
+        self.assertEqual(0, response["returncode"])
+        self.assertEqual(99767, response["usage"]["input_tokens"])
+        self.assertEqual(self.container.input_text,
+                         payload["request"]["input"])
+        self.assertEqual(self.container.cmd, payload["request"]["cmd"])
+        self.assertEqual(ctx.request, payload["wrapper_request"])
+
+    def test_container_gets_auth_and_bridge_files(self) -> None:
+        self._run()
+        for name in ("auth.json", "mcp_shell_bridge.py", "shell_bridge_client.py",
+                     "relay.py", "output_schema.json"):
+            self.assertIn(name, self.container.copied)
+
+    def test_only_codex_home_reaches_container_env(self) -> None:
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-x",
+                                          "CODEX_API_KEY": "sk-y"}):
+            self._run()
+        self.assertEqual(
+            {"CODEX_HOME": codex_reviewer.CONTAINER_CODEX_HOME},
+            self.container.env,
+        )
+
+    def test_hardened_cached_catalog_passed_without_fetching(self) -> None:
+        """The pass hardens the host cache and execs nothing but the
+        review itself; the cache is refreshed only by
+        --ensure-codex-catalogs-only before the workers start, so
+        parallel passes never fetch concurrently."""
+        home = _codex_home_with_auth(**{"models_cache.json": json.dumps({
+            "models": [{"slug": "gpt-5.6-sol",
+                        "input_modalities": ["text", "image"],
+                        "apply_patch_tool_type": "freeform",
+                        "tool_mode": "code_mode_only"}]})})
+        self._run(reviewer=self._reviewer(codex_home=home))
+        (exec_cmd,) = self.container.run_cmds
+        self.assertEqual("exec", exec_cmd[1])
+        self.assertIn("hardened_catalog.json", self.container.copied)
+        entry = json.loads(
+            self.container.copied["hardened_catalog.json"])["models"][0]
+        self.assertEqual(["text"], entry["input_modalities"])
+        self.assertIsNone(entry["apply_patch_tool_type"])
+        self.assertEqual("code_mode_only", entry["tool_mode"])
+        self.assertTrue(any(c.startswith("model_catalog_json=")
+                            for c in self.container.cmd))
+
+    def test_no_catalog_refuses_to_run_unhardened(self) -> None:
+        """A pass without a hardening override never reaches codex:
+        dropping the view_image/apply_patch lock silently would trade
+        security for availability without operator approval."""
+        with self.assertRaisesRegex(RuntimeError, "refusing to run"):
+            self._run(reviewer=self._reviewer(
+                codex_home=_codex_home_with_auth()))  # no models_cache.json
+        self.assertIsNone(self.container.cmd)
+
+    def test_model_absent_from_catalog_refuses_to_run(self) -> None:
+        home = _codex_home_with_auth(**{"models_cache.json": json.dumps(
+            {"models": [{"slug": "some-other-model"}]})})
+        with self.assertRaisesRegex(RuntimeError, "absent from the codex"):
+            self._run(reviewer=self._reviewer(codex_home=home))
+        self.assertIsNone(self.container.cmd)
+
+    def test_stale_cache_is_used_as_is(self) -> None:
+        stale = json.dumps({"models": [{"slug": "gpt-5.6-sol"}]})
+        home = _codex_home_with_auth(**{"models_cache.json": stale})
+        os.utime(Path(home, "models_cache.json"), (1, 1))
+        self._run(reviewer=self._reviewer(codex_home=home))
+        (exec_cmd,) = self.container.run_cmds
+        self.assertEqual("exec", exec_cmd[1])
+        self.assertEqual(stale, Path(home, "models_cache.json")
+                         .read_text(encoding="utf-8"))
+        self.assertIn("hardened_catalog.json", self.container.copied)
+
+    def test_usage_limit_holds_the_account_until_the_named_time(self) -> None:
+        reviewer = self._reviewer()
+        with self.assertRaises(QuotaExhausted) as caught:
+            self._run(reviewer=reviewer, jsonl=_USAGE_LIMIT_EVENT, last_message=None,
+                      returncode=1)
+        self.assertGreater(caught.exception.due_at, time.time() + 600)
+        record, = self.records.iterdir()
+        self.assertEqual(
+            f"{calendar.timegm(time.strptime('2099-08-08 03:34', '%Y-%m-%d %H:%M'))}",
+            record.read_text(encoding="utf-8").split(" ")[0])
+        self.assertEqual(1, len(self.container.run_cmds))
+        with self.assertRaisesRegex(QuotaExhausted, "possibly another process"):
+            self._run(reviewer=reviewer, jsonl=_USAGE_LIMIT_EVENT, last_message=None,
+                      returncode=1)
+        self.assertEqual([], self.container.run_cmds)
+
+    def test_a_success_releases_the_account(self) -> None:
+        reviewer = self._reviewer()
+        with self.assertRaises(QuotaExhausted):
+            self._run(reviewer=reviewer, jsonl=_USAGE_LIMIT_EVENT, last_message=None,
+                      returncode=1)
+        record, = self.records.iterdir()
+        record.write_text("")
+        self._run(reviewer=reviewer)
+        self.assertEqual([], list(self.records.iterdir()))
+
+    def test_missing_final_message_is_error(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "no final message"):
+            self._run(last_message=None)
+
+    # message text as shipped in codex-cli 0.147.0
+    _DEAD_REFRESH_TOKEN_EVENT = json.dumps({"type": "error", "message":
+        "Your access token could not be refreshed because your refresh "
+        "token has expired. Please log out and sign in again."})
+
+    def test_auth_failure_sets_auth_json_aside(self) -> None:
+        home = _codex_home_ready()
+        with self.assertRaises(CliAuthFailed), \
+                self.assertLogs(cli_reviewer.logger, "CRITICAL"):
+            self._run(reviewer=self._reviewer(codex_home=home),
+                      jsonl=self._DEAD_REFRESH_TOKEN_EVENT,
+                      last_message=None, returncode=1)
+        self.assertFalse(Path(home, "auth.json").exists())
+        self.assertEqual('{"tokens": {}}', Path(home, "auth.json.invalid")
+                         .read_text(encoding="utf-8"))
+
+    def test_auth_failure_on_stderr_sets_auth_json_aside(self) -> None:
+        home = _codex_home_ready()
+        # message text as shipped in codex-cli 0.147.0
+        stderr = ("ERROR: no Codex credentials were found. Run codex login "
+                  "or provide an API key\n")
+        with self.assertRaises(CliAuthFailed):
+            self._run(reviewer=self._reviewer(codex_home=home),
+                      stderr=stderr, last_message=None, returncode=1)
+        self.assertFalse(Path(home, "auth.json").exists())
+        self.assertTrue(Path(home, "auth.json.invalid").is_file())
+
+    def test_unauthorized_turn_failure_sets_auth_json_aside(self) -> None:
+        home = _codex_home_ready()
+        jsonl = "\n".join(json.dumps(event) for event in (
+            {"type": "error", "message": "Reconnecting... 5/5 (workspace "
+             "routing discovery unauthorized (401))"},
+            {"type": "error",
+             "message": "workspace routing discovery unauthorized (401)"},
+            {"type": "turn.failed", "error": {
+                "message": "workspace routing discovery unauthorized (401)"}}))
+        with self.assertRaises(CliAuthFailed):
+            self._run(reviewer=self._reviewer(codex_home=home),
+                      jsonl=jsonl, last_message=None, returncode=1)
+        self.assertFalse(Path(home, "auth.json").exists())
+        self.assertTrue(Path(home, "auth.json.invalid").is_file())
+
+    # stderr lines of failed codex runs, timestamps dropped
+    _HTTP_401_STDERR_LINES = (
+        'ERROR codex_login::auth::manager: Failed to refresh token '
+        'status=401 Unauthorized detail=TokenErrorDetail { error_code: '
+        'Some("refresh_token_invalidated"), .. }',
+        "ERROR codex_login::auth::manager: Failed to refresh token: "
+        "401 Unauthorized: {",
+        "ERROR codex_api::endpoint::responses_websocket: failed to connect "
+        "to websocket: HTTP error: 401 Unauthorized, url: "
+        "wss://chatgpt.com/backend-api/codex/responses",
+        "ERROR rmcp::transport::worker: worker quit with fatal: Transport "
+        'channel closed, when UnexpectedServerResponse("HTTP 401: {',
+    )
+
+    def test_http_401_on_stderr_of_a_failed_run_sets_auth_json_aside(self) -> None:
+        jsonl = json.dumps({"type": "turn.failed",
+                            "error": {"message": "stream disconnected"}})
+        for line in self._HTTP_401_STDERR_LINES:
+            home = _codex_home_ready()
+            with self.subTest(line=line), self.assertRaises(CliAuthFailed):
+                self._run(reviewer=self._reviewer(codex_home=home), jsonl=jsonl,
+                          stderr=line + "\n", last_message=None, returncode=1)
+            self.assertFalse(Path(home, "auth.json").exists())
+
+    def test_http_401_of_a_run_that_answered_leaves_auth_alone(self) -> None:
+        home = _codex_home_ready()
+        self._run(reviewer=self._reviewer(codex_home=home),
+                  stderr=self._HTTP_401_STDERR_LINES[2] + "\n")
+        self.assertTrue(Path(home, "auth.json").is_file())
+
+    def test_plain_turn_failure_leaves_auth_alone(self) -> None:
+        home = _codex_home_ready()
+        jsonl = json.dumps({"type": "turn.failed",
+                            "error": {"message": "stream disconnected"}})
+        with self.assertRaises(CodexTurnFailed):
+            self._run(reviewer=self._reviewer(codex_home=home),
+                      jsonl=jsonl, last_message=None, returncode=1)
+        self.assertTrue(Path(home, "auth.json").is_file())
+
+    def test_auth_failure_does_not_poison(self) -> None:
+        self._relay_sessions = [mock.Mock(spec=podman_host.ContainerShellSession)]
+        self.addCleanup(lambda: delattr(self, "_relay_sessions"))
+        poisoned = []
+        ctx = make_ctx(report_poisoned=poisoned.append)
+        with self.assertRaises(CliAuthFailed):
+            self._run(ctx=ctx, jsonl=self._DEAD_REFRESH_TOKEN_EVENT,
+                      last_message=None, returncode=1)
+        self.assertEqual([], poisoned)
+
+    def test_cancel_killed_run_skips_poisoning(self) -> None:
+        poisoned = []
+        ctx = make_ctx(report_poisoned=poisoned.append)
+        self._relay_sessions = ["a session codex had opened"]
+        with mock.patch.object(cli_reviewer.shell_tool, "cancelled",
+                               return_value=True):
+            with self.assertRaises(SystemExit):
+                self._run(last_message=None, ctx=ctx)
+        self.assertFalse(poisoned)
+
+    def test_cancel_killed_run_persists_refreshed_auth(self) -> None:
+        home = _codex_home_ready()
+        rotated = '{"tokens": {"refresh_token": "rotated"}}'
+        with mock.patch.object(cli_reviewer.shell_tool, "cancelled",
+                               return_value=True), \
+                self.assertRaises(SystemExit):
+            self._run(reviewer=self._reviewer(codex_home=home), returncode=-9,
+                      last_message=None, refreshed_auth=rotated)
+        self.assertEqual(
+            rotated, Path(home, "auth.json").read_text(encoding="utf-8"))
+
+    def test_non_json_final_message_is_bad_model_output(self) -> None:
+        with self.assertRaises(BadModelOutput):
+            self._run(last_message="I approve of this patch.")
+
+    def test_refreshed_auth_persisted_back_with_backup(self) -> None:
+        home = _codex_home_ready()
+        reviewer = self._reviewer(codex_home=home)
+        before = Path(home, "auth.json").read_text(encoding="utf-8")
+        rotated = '{"tokens": {"refresh_token": "rotated"}}'
+        self._run(reviewer=reviewer, refreshed_auth=rotated)
+        auth_path = Path(home, "auth.json")
+        self.assertEqual(rotated, auth_path.read_text(encoding="utf-8"))
+        self.assertEqual(0o600, auth_path.stat().st_mode & 0o777)
+        bak = Path(home, "auth.json.bak")
+        self.assertEqual(before, bak.read_text(encoding="utf-8"))
+        self.assertEqual(0o600, bak.stat().st_mode & 0o777)
+
+    def test_unchanged_auth_not_rewritten(self) -> None:
+        home = _codex_home_ready()
+        auth_path = Path(home, "auth.json")
+        before = auth_path.read_text(encoding="utf-8")
+        # refreshed_auth defaults to the copied auth (identical) -> no write.
+        self._run(reviewer=self._reviewer(codex_home=home))
+        self.assertEqual(before, auth_path.read_text(encoding="utf-8"))
+
+    def test_non_object_refreshed_auth_not_persisted(self) -> None:
+        home = _codex_home_ready()
+        before = Path(home, "auth.json").read_text(encoding="utf-8")
+        for planted in ('["not", "auth"]', '"a-string"', "not json at all"):
+            self._run(reviewer=self._reviewer(codex_home=home),
+                      refreshed_auth=planted)
+            self.assertEqual(
+                before, Path(home, "auth.json").read_text(encoding="utf-8"))
+
+    def test_container_read_backs_are_size_capped(self) -> None:
+        self._run()
+        for path, kw in self.container.read_file_calls:
+            self.assertIsNotNone(kw.get("max_bytes"), path)
+
+    def test_lost_relay_channel_fails_as_infrastructure_without_poisoning(self) -> None:
+        self._relay_sessions = [mock.Mock(spec=podman_host.ContainerShellSession)]
+        self.addCleanup(lambda: delattr(self, "_relay_sessions"))
+        poisoned = []
+        ctx = make_ctx(report_poisoned=poisoned.append)
+        with self.assertRaises(podman_host.ContainerInfraError):
+            self._run(ctx=ctx, last_message=None, returncode=137, channel_lost=True)
+        self.assertEqual([], poisoned)
+
+    def test_crash_poisons_review_containers(self) -> None:
+        s1 = mock.Mock(spec=podman_host.ContainerShellSession)
+        s2 = mock.Mock(spec=podman_host.ContainerShellSession)
+        self._relay_sessions = [s1, s2]
+        self.addCleanup(lambda: delattr(self, "_relay_sessions"))
+        poisoned = []
+        ctx = make_ctx(report_poisoned=poisoned.append)
+        with self.assertRaises(RuntimeError):
+            self._run(ctx=ctx, last_message=None)
+        self.assertEqual([s1, s2], poisoned)
+
+    def test_review_containers_close_when_the_run_ends(self) -> None:
+        session = mock.Mock(spec=podman_host.ContainerShellSession)
+        self._relay_sessions = [session]
+        self.addCleanup(lambda: delattr(self, "_relay_sessions"))
+        for last_message, outcome in (
+                ('{"classification": "approve", "message": "ok"}', contextlib.nullcontext()),
+                ("not json", self.assertRaises(BadModelOutput)),
+                (None, self.assertRaises(RuntimeError))):
+            with self.subTest(last_message=last_message):
+                closed = []
+                with outcome:
+                    self._run(ctx=make_ctx(close_shells=closed.extend),
+                              last_message=last_message)
+                self.assertEqual([session], closed)
+
+    def test_branch_collection_failure_does_not_poison(self) -> None:
+        self._relay_sessions = [mock.Mock(spec=podman_host.ContainerShellSession)]
+        self.addCleanup(lambda: delattr(self, "_relay_sessions"))
+        poisoned = []
+
+        def collect(sessions, declared, pull_requests):
+            raise RuntimeError("bundle create failed")
+
+        ctx = make_ctx(report_poisoned=poisoned.append, collect_branches=collect)
+        with self.assertRaises(BranchCollectionFailed):
+            self._run(ctx=ctx)
+        self.assertEqual([], poisoned)  # fairy's packing failed, not codex
+
+    def test_bad_output_does_not_poison(self) -> None:
+        self._relay_sessions = [mock.Mock(spec=podman_host.ContainerShellSession)]
+        self.addCleanup(lambda: delattr(self, "_relay_sessions"))
+        poisoned = []
+        ctx = make_ctx(report_poisoned=poisoned.append)
+        with self.assertRaises(BadModelOutput):
+            self._run(ctx=ctx, last_message="not json")
+        self.assertEqual([], poisoned)  # codex ran fine; not suspect
+
+    def test_usage_limit_does_not_poison(self) -> None:
+        self._relay_sessions = [mock.Mock(spec=podman_host.ContainerShellSession)]
+        self.addCleanup(lambda: delattr(self, "_relay_sessions"))
+        poisoned = []
+        ctx = make_ctx(report_poisoned=poisoned.append)
+        with self.assertRaises(QuotaExhausted):
+            self._run(ctx=ctx, jsonl=_USAGE_LIMIT_EVENT, last_message=None)
+        self.assertEqual([], poisoned)  # clean quota stop
+
+    # verbatim from the codex run on PR #23750, 2026-07-28: the provider
+    # refused mid-review and the containers were paused for forensics.
+    _REAL_REFUSAL = (
+        '{"message": "This content was flagged for possible cybersecurity '
+        'risk. If this seems wrong, try rephrasing your request. To get '
+        'authorized for security work, join the Trusted Access for Cyber '
+        'program: https://chatgpt.com/cyber", "type": "error"}\n'
+        '{"error": {"message": "This content was flagged for possible '
+        'cybersecurity risk. If this seems wrong, try rephrasing your '
+        'request. To get authorized for security work, join the Trusted '
+        'Access for Cyber program: https://chatgpt.com/cyber"}, '
+        '"type": "turn.failed"}\n'
+    )
+
+    def test_provider_refusal_does_not_poison(self) -> None:
+        self._relay_sessions = [mock.Mock(spec=podman_host.ContainerShellSession)]
+        self.addCleanup(lambda: delattr(self, "_relay_sessions"))
+        poisoned = []
+        ctx = make_ctx(report_poisoned=poisoned.append)
+        with self.assertRaises(ProviderContentFlagged):
+            self._run(ctx=ctx, jsonl=self._REAL_REFUSAL,
+                      last_message=None, returncode=1)
+        self.assertEqual([], poisoned)
+
+    def test_plain_turn_failure_is_not_content_flagged(self) -> None:
+        self._relay_sessions = [mock.Mock(spec=podman_host.ContainerShellSession)]
+        self.addCleanup(lambda: delattr(self, "_relay_sessions"))
+        jsonl = json.dumps({"type": "turn.failed",
+                            "error": {"message": "stream disconnected"}})
+        with self.assertRaises(CodexTurnFailed) as caught:
+            self._run(jsonl=jsonl, last_message=None, returncode=1)
+        self.assertNotIsInstance(caught.exception, ProviderContentFlagged)
+
+    def test_halted_run_does_not_poison(self) -> None:
+        self._relay_sessions = [mock.Mock(spec=podman_host.ContainerShellSession)]
+        self.addCleanup(lambda: delattr(self, "_relay_sessions"))
+        poisoned = []
+        ctx = make_ctx(report_poisoned=poisoned.append)
+        with mock.patch.object(cli_reviewer.shell_tool, "_halted", True):
+            with self.assertRaises(RuntimeError):
+                self._run(ctx=ctx, last_message=None)
+        # A sibling already halted the run, so this crash is its consequence
+        # rather than fresh evidence about this container.
+        self.assertEqual([], poisoned)
+
+    def test_shellless_context_omits_mcp(self) -> None:
+        self._run(ctx=make_ctx(open_shell=None))
+        self.assertFalse(any("mcp_servers" in c for c in self.container.cmd))
+
+    def test_no_codex_host_is_error(self) -> None:
+        reviewer = CodexReviewer("gpt-5.6-sol", name="codex:gpt-5.6-sol",
+                                 role=ROLE, home=_codex_home_with_auth())
+        with self.assertRaisesRegex(RuntimeError, "requires --codex-host"):
+            reviewer.run(make_ctx())
+
+    def test_missing_auth_is_error(self) -> None:
+        home = tempfile.mkdtemp(prefix="codex-home-noauth-")  # no auth.json
+        with self.assertRaisesRegex(RuntimeError, "auth.json not found"):
+            self._run(reviewer=self._reviewer(codex_home=home))
+
+    def test_invalid_effort_rejected(self) -> None:
+        # "minimal" is codex's documented lowest effort but the server
+        # rejects it (see CODEX_EFFORTS); it must not validate here.
+        with self.assertRaises(ValueError):
+            CodexReviewer("m", name="codex:m", role=ROLE, effort="minimal")
+
+    def test_refreshed_auth_is_persisted_from_a_pass_that_timed_out(self) -> None:
+        home = _codex_home_ready()
+        rotated = '{"tokens": {"refresh_token": "rotated"}}'
+
+        def time_out():
+            raise subprocess.TimeoutExpired([], 1)
+
+        with self.assertRaisesRegex(RuntimeError, "codex-timeout-seconds"):
+            self._run(reviewer=self._reviewer(codex_home=home, run_timeout_s=1),
+                      on_run=time_out, refreshed_auth=rotated)
+        self.assertEqual(rotated, Path(home, "auth.json").read_text(encoding="utf-8"))
+
+    def test_a_pass_that_did_not_refresh_leaves_a_siblings_refresh_alone(self) -> None:
+        home = _codex_home_ready()
+        siblings = '{"tokens": {"refresh_token": "refreshed by a sibling"}}'
+
+        def sibling_persists():
+            Path(home, "auth.json").write_text(siblings, encoding="utf-8")
+
+        self._run(reviewer=self._reviewer(codex_home=home), on_run=sibling_persists)
+        self.assertEqual(siblings, Path(home, "auth.json").read_text(encoding="utf-8"))
+
+    def test_credential_is_copied_in_after_the_wait_for_the_slot(self) -> None:
+        """The pass that held the slot may have refreshed the credential
+        while this one waited."""
+        home = _codex_home_ready()
+
+        @contextlib.contextmanager
+        def slot_after_a_refresh(provider):
+            Path(home, "auth.json").write_text('{"tokens": "refreshed"}', encoding="utf-8")
+            yield
+
+        with mock.patch.object(concurrency, "slot", slot_after_a_refresh):
+            self._run(reviewer=self._reviewer(codex_home=home))
+        self.assertEqual('{"tokens": "refreshed"}', self.container.copied["auth.json"])
+
+    def test_codex_exec_takes_a_concurrency_slot(self) -> None:
+        # an assert in a worker never fails the test -- assert peak on the main thread
+        import threading
+        import time
+        reviewer = self._reviewer()
+        peak, active = [], 0
+        counter_lock = threading.Lock()
+
+        def busy():
+            nonlocal active
+            with counter_lock:
+                active += 1
+                peak.append(active)
+            time.sleep(0.02)
+            with counter_lock:
+                active -= 1
+
+        def make_fake(*a, **k):
+            return FakeCliContainer(
+                subprocess.CompletedProcess([], 0, stdout="", stderr=""),
+                '{"classification": "approve", "message": "ok"}', on_run=busy)
+
+        with tempfile.TemporaryDirectory() as lock_root:
+            with mock.patch.object(concurrency, "default_cache_path",
+                                   lambda name: Path(lock_root) / name):
+                concurrency.configure([("codex", 1)])
+                self.addCleanup(concurrency.configure, [])
+                with mock.patch.object(cli_reviewer, "CliContainer",
+                                       side_effect=make_fake), \
+                        mock.patch.object(cli_reviewer, "CliShellRelay") as relay:
+                    relay.return_value.start.return_value = relay.return_value
+                    threads = [threading.Thread(target=reviewer.run, args=(make_ctx(),))
+                               for _ in range(3)]
+                    for t in threads:
+                        t.start()
+                    for t in threads:
+                        t.join()
+
+        self.assertEqual(max(peak), 1)
+
+
+class FactoryTests(unittest.TestCase):
+    def _args(self, **extra):
+        base = dict(
+            codex_bin="codex-pinned", codex_timeout_seconds=0.0,
+            codex_home=None, codex_host=CODEX_HOST, codex_image="img:test",
+            podman_exec_timeout=600.0, debug_response_dir=None,
+            podman_max_tool_rounds=0,
+            web_search="off", verbosity="high", reasoning_summary="detailed",
+        )
+        base.update(extra)
+        return argparse.Namespace(**base)
+
+    def test_make_reviewer_builds_codex(self) -> None:
+        reviewer = review_pipeline.make_reviewer(
+            "codex:gpt-5.6-sol@xhigh", args=self._args(), resources=None,
+            role=ROLE, verbose=False,
+        )
+        self.assertIsInstance(reviewer, CodexReviewer)
+        self.assertEqual("codex:gpt-5.6-sol", reviewer.name)
+        self.assertEqual("xhigh", reviewer.effort)
+        self.assertEqual("codex-pinned", reviewer.cli_bin)
+        self.assertEqual(CODEX_HOST, reviewer.host)
+        self.assertEqual("disabled", reviewer.web_search)  # --web-search off
+
+    def test_make_reviewer_web_search_modes(self) -> None:
+        live = review_pipeline.make_reviewer(
+            "codex:gpt-5.6-sol", args=self._args(web_search="live"),
+            resources=None, role=ROLE, verbose=False)
+        self.assertEqual("live", live.web_search)
+        cached = review_pipeline.make_reviewer(
+            "codex:gpt-5.6-sol", args=self._args(web_search="cached"),
+            resources=None, role=ROLE, verbose=False)
+        self.assertEqual("cached", cached.web_search)
+
+    def test_codex_without_host_is_cli_error(self) -> None:
+        with self.assertRaises(SystemExit):
+            review_pipeline.make_reviewer(
+                "codex:gpt-5.6-sol", args=self._args(codex_host=None),
+                resources=None, role=ROLE, verbose=False,
+            )
+
+    def test_bad_effort_suffix_is_cli_error(self) -> None:
+        with self.assertRaises(SystemExit):
+            review_pipeline.make_reviewer(
+                "codex:gpt-5.6-sol@minimal", args=self._args(), resources=None,
+                role=ROLE, verbose=False,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
