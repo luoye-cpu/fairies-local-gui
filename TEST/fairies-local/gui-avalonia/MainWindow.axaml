@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="FairiesLocalGui.Avalonia.MainWindow"
-        Title="Fairies 本地预审（Avalonia） v0.1.2"
+        Title="Fairies 本地预审（Avalonia） v0.1.3"
         Width="1280" Height="860"
         WindowStartupLocation="CenterScreen"
         Opened="Window_Opened" Closing="Window_Closing">
@@ -40,6 +40,9 @@
             <ComboBox x:Name="StateCombo" Width="110" Height="30" Margin="4,0,16,0"/>
             <Button x:Name="RefreshButton" Content="刷新我的 PR" Width="120" Height="30"
                     Click="RefreshButton_Click"/>
+            <TextBlock Text="语言 / Language：" VerticalAlignment="Center" Margin="16,0,0,0"/>
+            <ComboBox x:Name="LanguageCombo" Width="90" Height="30" Margin="4,0,0,0"
+                      SelectionChanged="LanguageCombo_SelectionChanged"/>
         </StackPanel>
 
         <!-- 主区 -->

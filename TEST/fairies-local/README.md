@@ -1,6 +1,6 @@
 # Fairies 本地预审工具（Windows）
 
-> 版本：0.1.2
+> 版本：0.1.3
 
 - 仓库路径支持启动时自动检测：环境变量 `FAIRIES_FFMPEG_REPO` / `FFMPEG_REPO`、当前目录/工作区、用户目录常见位置、各盘符下的 `ffmpeg*` 目录；也可点「自动检测」或「浏览…」。检测条件是含 `.git` 和 `libavcodec` 的本地 FFmpeg clone。
 
@@ -215,7 +215,7 @@ GUI 会在关闭窗口及关键操作（切换 API 类型、应用 Key、选择�
 - 重置：删除当前实际使用的 settings.json（优先 `%APPDATA%`，受限时在工作区 `t\fairies-local`）即恢复默认。
 - 限制：DPAPI 密文绑定「当前 Windows 用户 + 本机」，换用户/换机器无法解密（回退为无 Key，需重填）。
 
-## 发布与许可证
+## 语言切换 / Language\n\n- 顶部 `语言 / Language` 可选择 `中文` / `English`；默认中文，选择结果保存到 `settings.json` 的 `Language` 字段。\n- 覆盖主界面静态文案、按钮、占位符、DataGrid 列头、API 类型说明、状态栏等；后端 stderr 日志保持原文。\n\n## 发布与许可证
 
 - GUI 自身（`gui-avalonia/` 与旧版 `gui/`）按 **MIT** 发布；**Unofficial GUI, not affiliated with
   michaelni/FFmpeg**。

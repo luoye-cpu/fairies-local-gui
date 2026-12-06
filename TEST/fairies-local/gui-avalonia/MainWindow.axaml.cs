@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -15,6 +16,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 namespace FairiesLocalGui.Avalonia;
 
@@ -53,9 +55,11 @@ public partial class MainWindow : Window
         EffortCombo.SelectedIndex = 0;
         StateCombo.ItemsSource = new[] { "open", "all", "closed" };
         StateCombo.SelectedIndex = 0;
+        LanguageCombo.ItemsSource = new[] { "中文", "English" };
 
         LoadSettings();
         _settingsLoaded = true;
+        ApplyLanguage();
         UpdateApiKindUi();
 
         try
@@ -90,6 +94,92 @@ public partial class MainWindow : Window
         try { _modelsCts?.Cancel(); } catch { /* ignore */ }
     }
 
+    private void LanguageCombo_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (!_settingsLoaded)
+        {
+            return;
+        }
+
+        Loc.SetLanguage((LanguageCombo.SelectedItem as string) == "English" ? "en" : "zh");
+        ApplyLanguage();
+        SaveSettings();
+    }
+
+    private void RefreshEffortItems()
+    {
+        var index = EffortCombo.SelectedIndex;
+        var items = new[] { Loc.T(EffortDefault), "low", "medium", "high", "xhigh" };
+        EffortCombo.ItemsSource = items;
+        EffortCombo.SelectedIndex = index >= 0 && index < items.Length ? index : 0;
+    }
+
+    /// <summary>按当前语言刷新主界面静态文案（不触碰绑定表达式）。</summary>
+    private void ApplyLanguage()
+    {
+        Title = Loc.T("Fairies 本地预审（Avalonia） v0.1.2");
+
+        foreach (var visual in this.GetVisualDescendants())
+        {
+            if (visual is TextBlock tb && !IsInsideDataGrid(tb))
+            {
+                var translated = Loc.Translate(tb.Text);
+                if (translated != tb.Text)
+                {
+                    tb.Text = translated;
+                }
+            }
+            else if (visual is Button button && button.Content is string buttonText)
+            {
+                var translated = Loc.Translate(buttonText);
+                if (translated != buttonText)
+                {
+                    button.Content = translated;
+                }
+            }
+            else if (visual is CheckBox checkBox && checkBox.Content is string checkText)
+            {
+                var translated = Loc.Translate(checkText);
+                if (translated != checkText)
+                {
+                    checkBox.Content = translated;
+                }
+            }
+            else if (visual is TextBox textBox)
+            {
+                var placeholder = Loc.Translate(textBox.PlaceholderText);
+                if (placeholder != textBox.PlaceholderText)
+                {
+                    textBox.PlaceholderText = placeholder;
+                }
+            }
+        }
+
+        if (PrGrid.Columns.Count >= 5)
+        {
+            PrGrid.Columns[0].Header = Loc.T("编号");
+            PrGrid.Columns[1].Header = Loc.T("标题");
+            PrGrid.Columns[2].Header = Loc.T("状态");
+            PrGrid.Columns[4].Header = Loc.T("更新时间");
+        }
+
+        RefreshEffortItems();
+        UpdateApiKindUi();
+    }
+
+    private static bool IsInsideDataGrid(Visual visual)
+    {
+        for (var parent = visual.GetVisualParent(); parent != null; parent = parent.GetVisualParent())
+        {
+            if (parent is DataGrid)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // ---------- 单点刷新 UI ----------
 
 
@@ -104,11 +194,11 @@ public partial class MainWindow : Window
 
         ApiTypeDescriptionText.Text = _selectedApiKind switch
         {
-            ApiKind.OpenAI => "OpenAI Chat Completions（兼容多数 OpenAI 风格网关）",
-            ApiKind.Responses => "OpenAI 较新的 Responses API：推理、内置工具项、加密推理。Fairies 审查器使用它。",
-            ApiKind.Anthropic => "Anthropic Messages API",
-            ApiKind.Gemini => "Google Gemini generateContent API",
-            _ => "System One API（当前 Fairies 审查器暂不支持，可手动填地址/Key，模型列表可尝试拉取）",
+            ApiKind.OpenAI => Loc.T("OpenAI Chat Completions（兼容多数 OpenAI 风格网关）"),
+            ApiKind.Responses => Loc.T("OpenAI 较新的 Responses API：推理、内置工具项、加密推理。Fairies 审查器使用它。"),
+            ApiKind.Anthropic => Loc.T("Anthropic Messages API"),
+            ApiKind.Gemini => Loc.T("Google Gemini generateContent API"),
+            _ => Loc.T("System One API（当前 Fairies 审查器暂不支持，可手动填地址/Key，模型列表可尝试拉取）"),
         };
 
         ApiKeyVarText.Text = _selectedApiKind == ApiKind.SystemOne
@@ -130,7 +220,7 @@ public partial class MainWindow : Window
 
         if (_selectedApiKind == ApiKind.SystemOne)
         {
-            ModelSourceText.Text = "System One 暂不支持审查；模型列表可尝试拉取";
+            ModelSourceText.Text = Loc.T("System One 暂不支持审查；模型列表可尝试拉取");
         }
     }
 
@@ -211,7 +301,7 @@ public partial class MainWindow : Window
 
     }
 
-    private void SetStatus(string phase, string detail) => StatusText.Text = $"{phase}｜{detail}";
+    private void SetStatus(string phase, string detail) => StatusText.Text = Loc.Current == AppLanguage.English ? $"{Loc.T(phase)} | {Loc.T(detail)}" : $"{Loc.T(phase)}｜{Loc.T(detail)}";
 
     // ---------- 用户设定持久化 ----------
 
@@ -220,6 +310,9 @@ public partial class MainWindow : Window
         try
         {
             var s = SettingsStore.Load();
+            Loc.SetLanguage(s.Language);
+            LanguageCombo.SelectedItem = Loc.Current == AppLanguage.English ? "English" : "中文";
+            RefreshEffortItems();
             if (!string.IsNullOrWhiteSpace(s.RepoPath)) RepoPathBox.Text = s.RepoPath;
             if (!string.IsNullOrWhiteSpace(s.Author)) AuthorBox.Text = s.Author;
 
@@ -237,11 +330,19 @@ public partial class MainWindow : Window
 
             if (!string.IsNullOrWhiteSpace(s.ApiBaseUrl)) ApiBaseUrlText.Text = s.ApiBaseUrl;
 
-            if (!string.IsNullOrWhiteSpace(s.Effort)
-                && EffortCombo.ItemsSource is IEnumerable<string> efforts
-                && efforts.Contains(s.Effort))
+            if (!string.IsNullOrWhiteSpace(s.Effort))
             {
-                EffortCombo.SelectedItem = s.Effort;
+                var savedEffort = s.Effort;
+                if (savedEffort == "默认（不追加）")
+                {
+                    savedEffort = Loc.T("默认（不追加）");
+                }
+
+                if (EffortCombo.ItemsSource is IEnumerable<string> efforts
+                    && efforts.Contains(savedEffort))
+                {
+                    EffortCombo.SelectedItem = savedEffort;
+                }
             }
 
             if (!string.IsNullOrWhiteSpace(s.ProjectFactsFile)) ProjectFactsBox.Text = s.ProjectFactsFile;
@@ -275,6 +376,10 @@ public partial class MainWindow : Window
 
         try
         {
+            var selectedEffort = EffortCombo.SelectedIndex == 0
+                ? "默认（不追加）"
+                : EffortCombo.SelectedItem as string;
+
             var s = new UserSettings
             {
                 ApiKind = _selectedApiKind.ToString(),
@@ -283,7 +388,8 @@ public partial class MainWindow : Window
                 RepoPath = RepoPathBox.Text?.Trim(),
                 Author = AuthorBox.Text?.Trim(),
                 State = StateCombo.SelectedItem as string,
-                Effort = EffortCombo.SelectedItem as string,
+                Effort = selectedEffort,
+                Language = Loc.Current == AppLanguage.English ? "en" : "zh",
                 ProjectFactsFile = ProjectFactsBox.Text?.Trim(),
                 DryRun = DryRunCheck.IsChecked == true,
                 SaveApiKey = SaveApiKeyCheck.IsChecked == true,

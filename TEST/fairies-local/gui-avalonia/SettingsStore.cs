@@ -17,6 +17,7 @@ public sealed class UserSettings
     public string? Author { get; set; }
     public string? State { get; set; }
     public string? Effort { get; set; }
+    public string? Language { get; set; } = "zh";
     public string? ProjectFactsFile { get; set; }
     public bool DryRun { get; set; } = true;
     public bool SaveApiKey { get; set; } = true;
