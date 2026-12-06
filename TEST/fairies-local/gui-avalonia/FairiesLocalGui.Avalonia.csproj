@@ -7,6 +7,13 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>FairiesLocalGui.Avalonia</RootNamespace>
     <AssemblyName>FairiesLocalGui.Avalonia</AssemblyName>
+    <Version>0.1.0</Version>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <FileVersion>0.1.0.0</FileVersion>
+    <InformationalVersion>0.1.0</InformationalVersion>
+    <Product>Fairies Local GUI</Product>
+    <Description>Unofficial local PR pre-review GUI for Fairies</Description>
+    <Company>Fairies Local GUI contributors</Company>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>

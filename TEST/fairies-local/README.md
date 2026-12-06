@@ -1,5 +1,7 @@
 # Fairies 本地预审工具（Windows）
 
+> 版本：0.1.0
+
 本目录把 [Fairies](https://code.ffmpeg.org/michaelni/Fairies) 的 PR 审查能力
 落到 Windows 本地：不依赖 gcli/forge/podman，也能对**本地 git 分支或工作区**的
 diff 做一次 LLM 预审，产出一个 verdict JSON。它适合在正式推送/发帖前先自查。

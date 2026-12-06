@@ -1,5 +1,7 @@
 # Fairies Local GUI (unofficial)
 
+**Version: 0.1.0**
+
 **Unofficial** local PR pre-review GUI for [Fairies](https://code.ffmpeg.org/michaelni/Fairies). Not affiliated with or endorsed by michaelni, Fairies, or FFmpeg.
 
 A Windows Avalonia desktop front-end and small Python/CLI toolchain for running Fairies' review wrapper against:
