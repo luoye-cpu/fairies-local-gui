@@ -63,6 +63,15 @@ public partial class MainWindow : Window
             _service = new BackendService();
             Log($"工作区根：{_service.WorkspaceRoot}");
             Log($"Python：{_service.PythonPath}");
+            if (string.IsNullOrWhiteSpace(RepoPathBox.Text))
+            {
+                var detected = await Task.Run(FindLocalFfmpegRepo);
+                if (!string.IsNullOrWhiteSpace(detected))
+                {
+                    RepoPathBox.Text = detected;
+                    Log("自动检测到 FFmpeg 仓库：" + detected);
+                }
+            }
             UpdateApiKindUi();
             await RefreshPrsAsync(auto: true);
         }
@@ -742,6 +751,226 @@ public partial class MainWindow : Window
         if (folders.Count > 0)
         {
             RepoPathBox.Text = folders[0].Path.LocalPath;
+        }
+    }
+
+    private async void AutoDetectRepoButton_Click(object? sender, RoutedEventArgs e)
+    {
+        SetStatus("运行中", "正在自动检测本地 FFmpeg 仓库…");
+        try
+        {
+            var detected = await Task.Run(FindLocalFfmpegRepo);
+            if (string.IsNullOrWhiteSpace(detected))
+            {
+                ReportWarning("未找到本地 FFmpeg clone。请点“浏览…”手动选择。");
+                SetStatus("空闲", "未检测到 FFmpeg 仓库。");
+                return;
+            }
+
+            RepoPathBox.Text = detected;
+            SaveSettings();
+            Log("自动检测到 FFmpeg 仓库：" + detected);
+            SetStatus("成功", "已自动检测仓库路径。");
+        }
+        catch (Exception ex)
+        {
+            HandleError("自动检测失败", ex);
+        }
+    }
+
+    /// <summary>在常见位置与环境变量中查找本地 FFmpeg git clone（不依赖用户手填）。</summary>
+    private static string? FindLocalFfmpegRepo()
+    {
+        var candidates = new List<string>();
+
+        void AddCandidate(string? dir)
+        {
+            if (string.IsNullOrWhiteSpace(dir))
+            {
+                return;
+            }
+
+            try
+            {
+                var full = Path.GetFullPath(dir);
+                if (IsFfmpegRepo(full) && !candidates.Contains(full, StringComparer.OrdinalIgnoreCase))
+                {
+                    candidates.Add(full);
+                }
+            }
+            catch
+            {
+                // 忽略无权限/非法路径。
+            }
+        }
+
+        foreach (var name in new[] { "FAIRIES_FFMPEG_REPO", "FFMPEG_REPO" })
+        {
+            AddCandidate(Environment.GetEnvironmentVariable(name));
+        }
+        if (candidates.Count > 0)
+        {
+            return candidates[0];
+        }
+
+        var cwd = Directory.GetCurrentDirectory();
+        var cwdInfo = new DirectoryInfo(cwd);
+        while (cwdInfo != null)
+        {
+            AddCandidate(cwdInfo.FullName);
+            cwdInfo = cwdInfo.Parent;
+        }
+
+        var workspace = WorkspaceLocator.FindWorkspaceRoot();
+        if (workspace != null)
+        {
+            AddCandidate(workspace);
+            ScanForFfmpegRepos(workspace, 3, candidates);
+        }
+
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrWhiteSpace(home))
+        {
+            foreach (var root in new[]
+            {
+                home,
+                Path.Combine(home, "source"),
+                Path.Combine(home, "Source"),
+                Path.Combine(home, "git"),
+                Path.Combine(home, "projects"),
+                Path.Combine(home, "Projects"),
+                Path.Combine(home, "Documents"),
+                Path.Combine(home, "Desktop"),
+                Path.Combine(home, "Downloads"),
+            })
+            {
+                if (Directory.Exists(root))
+                {
+                    AddCandidate(root);
+                    ScanForFfmpegRepos(root, 3, candidates);
+                }
+            }
+        }
+
+        foreach (var drive in DriveInfo.GetDrives())
+        {
+            try
+            {
+                if (!drive.IsReady || (drive.DriveType != DriveType.Fixed && drive.DriveType != DriveType.Removable))
+                {
+                    continue;
+                }
+
+                foreach (var child in Directory.EnumerateDirectories(drive.RootDirectory.FullName))
+                {
+                    if (Path.GetFileName(child).Contains("ffmpeg", StringComparison.OrdinalIgnoreCase))
+                    {
+                        AddCandidate(child);
+                    }
+                }
+            }
+            catch
+            {
+                // 忽略不可访问的驱动器。
+            }
+        }
+
+        return candidates
+            .OrderByDescending(ScoreFfmpegRepo)
+            .FirstOrDefault();
+    }
+
+    private static void ScanForFfmpegRepos(string root, int maxDepth, List<string> candidates)
+    {
+        var skipped = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "AppData", "node_modules", ".git", "bin", "obj", "venv", ".venv",
+            "packages", "Windows", "Program Files", "Program Files (x86)",
+            "$Recycle.Bin", "System Volume Information",
+            "t", "_scratch", "build", "out", "dist",
+        };
+
+        var queue = new Queue<(string Dir, int Depth)>();
+        queue.Enqueue((root, 0));
+        while (queue.Count > 0)
+        {
+            var (dir, depth) = queue.Dequeue();
+            if (depth >= maxDepth)
+            {
+                continue;
+            }
+
+            IEnumerable<string> children;
+            try
+            {
+                children = Directory.EnumerateDirectories(dir, "*", new EnumerationOptions
+                {
+                    IgnoreInaccessible = true,
+                    RecurseSubdirectories = false,
+                });
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var child in children)
+            {
+                var name = Path.GetFileName(child);
+                if (skipped.Contains(name))
+                {
+                    continue;
+                }
+
+                if (IsFfmpegRepo(child))
+                {
+                    if (!candidates.Contains(child, StringComparer.OrdinalIgnoreCase))
+                    {
+                        candidates.Add(child);
+                    }
+                }
+                else
+                {
+                    queue.Enqueue((child, depth + 1));
+                }
+            }
+        }
+    }
+
+    private static bool IsFfmpegRepo(string dir)
+    {
+        try
+        {
+            if (!Directory.Exists(Path.Combine(dir, "libavcodec")))
+            {
+                return false;
+            }
+
+            if (!Directory.Exists(Path.Combine(dir, ".git")) && !File.Exists(Path.Combine(dir, ".git")))
+            {
+                return false;
+            }
+
+            return File.Exists(Path.Combine(dir, "fftools", "ffmpeg.c"))
+                || File.Exists(Path.Combine(dir, "libavcodec", "avcodec.h"))
+                || File.Exists(Path.Combine(dir, "ffbuild", "config.mak"));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static long ScoreFfmpegRepo(string dir)
+    {
+        try
+        {
+            var info = new DirectoryInfo(Path.Combine(dir, "libavcodec"));
+            return info.Exists ? info.LastWriteTimeUtc.Ticks : 0;
+        }
+        catch
+        {
+            return 0;
         }
     }
 

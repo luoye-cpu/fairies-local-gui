@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="FairiesLocalGui.Avalonia.MainWindow"
-        Title="Fairies 本地预审（Avalonia） v0.1.0"
+        Title="Fairies 本地预审（Avalonia） v0.1.1"
         Width="1280" Height="860"
         WindowStartupLocation="CenterScreen"
         Opened="Window_Opened" Closing="Window_Closing">
@@ -20,11 +20,14 @@
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0" Text="仓库路径：" VerticalAlignment="Center"/>
             <TextBox Grid.Column="1" x:Name="RepoPathBox" Height="30" Margin="4,0"
-                     PlaceholderText="选择本地 FFmpeg clone 路径" VerticalContentAlignment="Center"/>
-            <Button Grid.Column="2" x:Name="BrowseRepoButton" Content="浏览…" Width="80" Height="30"
+                     PlaceholderText="自动检测或选择本地 FFmpeg clone 路径" VerticalContentAlignment="Center"/>
+            <Button Grid.Column="2" x:Name="AutoDetectRepoButton" Content="自动检测" Width="90" Height="30" Margin="0,0,4,0"
+                    Click="AutoDetectRepoButton_Click"/>
+            <Button Grid.Column="3" x:Name="BrowseRepoButton" Content="浏览…" Width="70" Height="30"
                     Click="BrowseRepoButton_Click"/>
         </Grid>
 

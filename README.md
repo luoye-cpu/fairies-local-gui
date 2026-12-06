@@ -1,6 +1,6 @@
 # Fairies Local GUI (unofficial)
 
-**Version: 0.1.0**
+**Version: 0.1.1**
 
 **Unofficial** local PR pre-review GUI for [Fairies](https://code.ffmpeg.org/michaelni/Fairies). Not affiliated with or endorsed by michaelni, Fairies, or FFmpeg.
 
@@ -49,7 +49,7 @@ On first launch:
 5. Click **刷新模型列表**, then select a model from the dropdown.
 6. Select a PR and start the review.
 
-There are **no default paths or usernames**; users set their own.
+There are **no default paths or usernames**; users set their own. The repository path is also auto-detected on startup from `FAIRIES_FFMPEG_REPO` / `FFMPEG_REPO`, the current/workspace directories, common user locations, and `ffmpeg*` folders; you can also use **自动检测** or **浏览…**.
 
 ## Fairies source
 
