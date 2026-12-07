@@ -57,9 +57,14 @@ HTTP_TIMEOUT = 30
 # --------------------------------------------------------------------------- #
 # 本地模式：git
 # --------------------------------------------------------------------------- #
+def _git_executable() -> str:
+    """Allow the GUI to pass a Git build with HTTPS support via GIT_EXE."""
+    return os.environ.get("GIT_EXE") or "git"
+
+
 def _run_git(repo: Path, args: list[str]) -> str:
     """运行 ``git -C <repo> <args...>`` 并返回 stdout；失败时抛出清晰错误。"""
-    cmd = ["git", "-C", str(repo), *args]
+    cmd = [_git_executable(), "-C", str(repo), *args]
     try:
         cp = subprocess.run(
             cmd,
@@ -397,6 +402,68 @@ def _fetch_pr_discussion(forge_url: str, forge_repo: str, number: int) -> list:
     return build_discussion(comments, reviews, review_comments)
 
 
+def ensure_pr_commits(repo: Path, request: dict, forge_url: str, forge_repo: str,
+                      pr_number: int) -> None:
+    """Fetch missing PR base/head objects from Forgejo when possible.
+
+    Local FFmpeg trees are often incomplete.  Instead of failing inside
+    Fairies with ``fatal: bad object <base>``, try a direct fetch without
+    requiring a configured remote; if it still fails, raise one actionable
+    message rather than a Python traceback.
+    """
+    pr = request.get("pull_request") or {}
+    base_sha = str(pr.get("base_sha") or "")
+    head_sha = str(pr.get("head_sha") or "")
+    if not base_sha or not head_sha:
+        return
+
+    git = _git_executable()
+
+    def has_object(sha: str) -> bool:
+        cp = subprocess.run(
+            [git, "-C", str(repo), "cat-file", "-e", sha],
+            check=False,
+            capture_output=True,
+        )
+        return cp.returncode == 0
+
+    if all(has_object(sha) for sha in (base_sha, head_sha)):
+        return
+
+    base_ref = str(pr.get("base_ref") or "master")
+    url = f"{forge_url.rstrip('/')}/{forge_repo}.git"
+    refspecs = [
+        f"{base_ref}:refs/fairies/base-{pr_number}",
+        f"refs/pull/{pr_number}/head:refs/fairies/pr-{pr_number}",
+    ]
+
+    def fetch(extra: list[str] | None = None) -> tuple[bool, str]:
+        cmd = [git, "-C", str(repo), "fetch", "--no-tags", url, *(extra or refspecs)]
+        cp = subprocess.run(
+            cmd, check=False, text=True, encoding="utf-8",
+            errors="replace", capture_output=True,
+        )
+        return cp.returncode == 0, (cp.stderr or cp.stdout or "").strip()
+
+    ok, detail = fetch()
+    if not ok or not all(has_object(sha) for sha in (base_sha, head_sha)):
+        shallow = subprocess.run(
+            [git, "-C", str(repo), "rev-parse", "--is-shallow-repository"],
+            check=False, text=True, capture_output=True,
+        ).stdout.strip().lower() == "true"
+        if shallow:
+            ok, detail = fetch(["--unshallow", base_ref])
+        if not ok or not all(has_object(sha) for sha in (base_sha, head_sha)):
+            raise SystemExit(
+                f"本地仓库缺少 PR #{pr_number} 的 base/head 提交，自动 fetch 失败。\n"
+                f"仓库：{repo}\nbase：{base_sha}\nhead：{head_sha}\n"
+                f"请确认仓库可访问 {url}，或手动执行：\n"
+                f"  git -C \"{repo}\" fetch --no-tags {url} "
+                f"{base_ref} refs/pull/{pr_number}/head:refs/fairies/pr-{pr_number}\n"
+                f"错误：{detail}"
+            )
+
+
 def build_pr_request(forge_url: str, forge_repo: str, number: int, *,
                      author: str, allow_other_author: bool,
                      reviewer_username: str, timeout: int = HTTP_TIMEOUT) -> dict:
@@ -551,6 +618,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="--pr 模式允许审查非 --author 的 PR（默认不允许）。")
     parser.add_argument("--reviewer-username", default=DEFAULT_REVIEWER,
                         help=f"写入 request 的 reviewer_username（默认 {DEFAULT_REVIEWER}）。")
+    parser.add_argument("--no-auto-fetch", action="store_true",
+                        help="--pr 模式不自动 fetch 缺失的 base/head 提交。")
 
     parser.add_argument("--output", default=None, help="输出文件路径；缺省打印到 stdout。")
     parser.add_argument("--timeout", type=int, default=HTTP_TIMEOUT,
@@ -591,6 +660,8 @@ def main(argv: list[str] | None = None) -> int:
             reviewer_username=args.reviewer_username,
             timeout=args.timeout,
         )
+        if not args.no_auto_fetch:
+            ensure_pr_commits(repo.resolve(), request, args.forge_url, args.forge_repo, args.pr)
     else:
         # --- 本地模式 ---
         request = build_local_request(

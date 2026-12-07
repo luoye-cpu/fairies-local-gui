@@ -148,6 +148,7 @@ from openai_reviewer import (
     build_response_include,
     build_response_tools,
     make_openai_http_client,
+    openai_file_uploads_supported,
 )
 
 
@@ -1764,7 +1765,7 @@ def main() -> int:
             patch_bundle, patch_was_truncated = build_patch_bundle(patch, args.max_patch_bytes)
 
         patch_file_id: str | None = None
-        if args.task == "pr" and openai_provider_requested:
+        if args.task == "pr" and openai_provider_requested and openai_file_uploads_supported():
             patch_file_id = upload_text_file(
                 client,
                 filename="pull_request.patch.txt",

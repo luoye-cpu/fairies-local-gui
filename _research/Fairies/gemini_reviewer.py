@@ -39,7 +39,10 @@ from __future__ import annotations
 
 import logging
 
-import httpx
+try:
+    import httpx2 as httpx
+except ImportError:
+    import httpx
 
 import concurrency
 from common import (LLM_HTTP_TIMEOUT_S, JsonObject, call_with_retry,

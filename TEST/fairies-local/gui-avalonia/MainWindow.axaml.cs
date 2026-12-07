@@ -36,6 +36,7 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _modelsCts;
     private string? _currentOutputDir;
     private bool _isRunning;
+    private bool _isRefreshingPrs;
     private ApiKind _selectedApiKind = ApiKind.Responses;
     private bool _settingsLoaded;
     private string? _savedModelId;
@@ -155,12 +156,15 @@ public partial class MainWindow : Window
             }
         }
 
-        if (PrGrid.Columns.Count >= 5)
+        if (PrGrid.Columns.Count >= 7)
         {
             PrGrid.Columns[0].Header = Loc.T("编号");
             PrGrid.Columns[1].Header = Loc.T("标题");
             PrGrid.Columns[2].Header = Loc.T("状态");
+            PrGrid.Columns[3].Header = "head SHA";
             PrGrid.Columns[4].Header = Loc.T("更新时间");
+            PrGrid.Columns[5].Header = Loc.T("审查状态");
+            PrGrid.Columns[6].Header = Loc.T("选择");
         }
 
         RefreshEffortItems();
@@ -297,6 +301,7 @@ public partial class MainWindow : Window
         BrowseFactsButton.IsEnabled = !busy;
         CancelButton.IsEnabled = busy;
         ReviewButton.IsEnabled = !busy && _selectedApiKind != ApiKind.SystemOne;
+        BatchReviewButton.IsEnabled = !busy && _selectedApiKind != ApiKind.SystemOne;
         RefreshModelsButton.IsEnabled = !busy && _service != null;
 
     }
@@ -448,7 +453,17 @@ public partial class MainWindow : Window
         }
         var state = StateCombo.SelectedItem as string ?? "open";
 
-        _refreshCts?.Cancel();
+        // 自动刷新进行中时，用户再次点击刷新不会取消正在进行的任务。
+        if (_isRefreshingPrs)
+        {
+            if (!auto)
+            {
+                SetStatus("运行中", "正在刷新，请稍候…");
+            }
+            return;
+        }
+
+        _isRefreshingPrs = true;
         _refreshCts?.Dispose();
         _refreshCts = new CancellationTokenSource();
 
@@ -472,6 +487,10 @@ public partial class MainWindow : Window
             {
                 ReportWarning("刷新失败：" + ex.Message);
             }
+        }
+        finally
+        {
+            _isRefreshingPrs = false;
         }
     }
 
@@ -532,14 +551,19 @@ public partial class MainWindow : Window
 
     private async Task<string> BuildRequestAsync(CancellationToken ct)
     {
-        if (_service == null)
-        {
-            throw new InvalidOperationException("后端服务未初始化。");
-        }
-
         if (PrGrid.SelectedItem is not PrListItem pr)
         {
             throw new InvalidOperationException("请先在左侧列表选择一个 PR。");
+        }
+
+        return await BuildRequestAsync(pr, ct);
+    }
+
+    private async Task<string> BuildRequestAsync(PrListItem pr, CancellationToken ct)
+    {
+        if (_service == null)
+        {
+            throw new InvalidOperationException("后端服务未初始化。");
         }
 
         var repo = GetRepoPath();
@@ -549,7 +573,7 @@ public partial class MainWindow : Window
             throw new InvalidOperationException("请填写作者（Forgejo 用户名）。");
         }
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-        var outDir = Path.Combine(_service.ReviewsDir, $"gui-{stamp}");
+        var outDir = Path.Combine(_service.ReviewsDir, $"gui-{stamp}-pr{pr.Number}");
         Directory.CreateDirectory(outDir);
         var requestPath = Path.Combine(outDir, "request.json");
 
@@ -566,20 +590,106 @@ public partial class MainWindow : Window
 
     private async void ReviewButton_Click(object? sender, RoutedEventArgs e)
     {
+        if (PrGrid.SelectedItem is not PrListItem pr)
+        {
+            ReportWarning("请先在左侧列表选择一个 PR。");
+            return;
+        }
+
+        await RunSingleReviewAsync(pr);
+    }
+
+    private async void BatchReviewButton_Click(object? sender, RoutedEventArgs e)
+    {
         if (_selectedApiKind == ApiKind.SystemOne)
         {
             ReportWarning("System One API 当前 Fairies 审查器暂不支持，无法开始审查。");
             return;
         }
 
-        if (_isRunning)
+        if (_isRunning || _service == null)
         {
             return;
         }
 
-        if (_service == null)
+        var selected = PrGrid.ItemsSource?.OfType<PrListItem>()
+            .Where(p => p.IsSelectedForReview)
+            .ToList() ?? new List<PrListItem>();
+        if (selected.Count == 0)
         {
-            ReportWarning("后端服务未初始化。");
+            // 兼容习惯用 Ctrl/Shift 选择行的用户。
+            selected = PrGrid.SelectedItems?.OfType<PrListItem>().ToList() ?? new List<PrListItem>();
+        }
+        if (selected.Count == 0)
+        {
+            ReportWarning("请先在左侧列表中勾选要审查的 PR。");
+            return;
+        }
+
+        try
+        {
+            _cts = new CancellationTokenSource();
+            SetBusy(true);
+            _runLog.Clear();
+            SetStatus("运行中", $"批量审查 0/{selected.Count} …");
+
+            var failed = 0;
+            for (var i = 0; i < selected.Count; i++)
+            {
+                var pr = selected[i];
+                if (_cts.IsCancellationRequested)
+                {
+                    pr.ReviewState = Loc.T("已取消");
+                    break;
+                }
+
+                pr.ReviewState = Loc.T("审查中");
+                SetStatus("运行中", $"批量审查 {i + 1}/{selected.Count}：PR #{pr.Number}");
+                try
+                {
+                    var ok = await RunReviewForPrAsync(pr, _cts.Token);
+                    pr.ReviewState = DryRunCheck.IsChecked == true
+                        ? Loc.T("已生成 request")
+                        : ok ? Loc.T("完成") : Loc.T("失败");
+                    if (!ok)
+                    {
+                        failed++;
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    pr.ReviewState = Loc.T("已取消");
+                    Log("已取消。");
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    failed++;
+                    pr.ReviewState = Loc.T("失败");
+                    Log($"PR #{pr.Number} 审查失败：{ex.Message}");
+                }
+            }
+
+            SetStatus(failed == 0 ? "成功" : "失败", $"批量审查结束（{selected.Count} 个 PR，失败 {failed} 个）。");
+        }
+        finally
+        {
+            SetBusy(false);
+            _cts?.Dispose();
+            _cts = null;
+        }
+    }
+
+    private async Task RunSingleReviewAsync(PrListItem pr)
+    {
+        if (_selectedApiKind == ApiKind.SystemOne)
+        {
+            ReportWarning("System One API 当前 Fairies 审查器暂不支持，无法开始审查。");
+            return;
+        }
+
+        if (_isRunning || _service == null)
+        {
             return;
         }
 
@@ -589,58 +699,21 @@ public partial class MainWindow : Window
             SetBusy(true);
             _runLog.Clear();
             SetStatus("运行中", "准备审查 …");
-
-            var requestPath = await BuildRequestAsync(_cts.Token);
-
-            if (DryRunCheck.IsChecked == true)
-            {
-                Log("DryRun：已生成 request，未调用模型。");
-                SetStatus("成功", "DryRun：已生成 request，未调用模型。");
-                return;
-            }
-
-            var spec = BuildModelSpec();
-            var repo = GetRepoPath();
-            var facts = ProjectFactsBox.Text?.Trim() ?? string.Empty;
-            if (facts.Length > 0 && !File.Exists(facts))
-            {
-                throw new FileNotFoundException("项目事实文件不存在：" + facts);
-            }
-
-            var env = BuildEnv();
-            Log($"调用审查：model={spec}");
-            SetStatus("运行中", $"审查中（{spec}）…");
-
-            void RunLog(string line)
-            {
-                _runLog.AppendLine(line);
-                Log(line);
-            }
-
-            var (code, stdout) = await _service.RunReviewAsync(
-                repo,
-                spec,
-                facts.Length > 0 ? facts : null,
-                requestPath,
-                env,
-                RunLog,
-                _cts.Token);
-
-            SaveVerdict(stdout);
-            SaveReviewLog();
-            var verdict = ParseVerdict(stdout);
-            ShowVerdict(verdict, stdout);
-
-            Log($"审查结束，退出码 {code}。");
-            SetStatus(code == 0 ? "成功" : "失败", $"审查结束，退出码 {code}。");
+            pr.ReviewState = Loc.T("审查中");
+            var ok = await RunReviewForPrAsync(pr, _cts.Token);
+            pr.ReviewState = DryRunCheck.IsChecked == true
+                ? Loc.T("已生成 request")
+                : ok ? Loc.T("完成") : Loc.T("失败");
         }
         catch (OperationCanceledException)
         {
+            pr.ReviewState = Loc.T("已取消");
             Log("已取消。");
             SetStatus("失败", "已取消。");
         }
         catch (Exception ex)
         {
+            pr.ReviewState = Loc.T("失败");
             HandleError("审查失败", ex);
         }
         finally
@@ -649,6 +722,55 @@ public partial class MainWindow : Window
             _cts?.Dispose();
             _cts = null;
         }
+    }
+
+    private async Task<bool> RunReviewForPrAsync(PrListItem pr, CancellationToken ct)
+    {
+        _runLog.Clear();
+        var requestPath = await BuildRequestAsync(pr, ct);
+
+        if (DryRunCheck.IsChecked == true)
+        {
+            Log($"PR #{pr.Number} DryRun：已生成 request，未调用模型。");
+            SetStatus("成功", "DryRun：已生成 request，未调用模型。");
+            return true;
+        }
+
+        var spec = BuildModelSpec();
+        var repo = GetRepoPath();
+        var facts = ProjectFactsBox.Text?.Trim() ?? string.Empty;
+        if (facts.Length > 0 && !File.Exists(facts))
+        {
+            throw new FileNotFoundException("项目事实文件不存在：" + facts);
+        }
+
+        var env = BuildEnv();
+        Log($"PR #{pr.Number} 调用审查：model={spec}");
+        SetStatus("运行中", $"审查中（PR #{pr.Number}，{spec}）…");
+
+        void RunLog(string line)
+        {
+            _runLog.AppendLine(line);
+            Log(line);
+        }
+
+        var (code, stdout) = await _service!.RunReviewAsync(
+            repo,
+            spec,
+            facts.Length > 0 ? facts : null,
+            requestPath,
+            env,
+            RunLog,
+            ct);
+
+        SaveVerdict(stdout);
+        SaveReviewLog();
+        var verdict = ParseVerdict(stdout);
+        ShowVerdict(verdict, stdout);
+
+        Log($"PR #{pr.Number} 审查结束，退出码 {code}。");
+        SetStatus(code == 0 ? "成功" : "失败", $"PR #{pr.Number} 审查结束，退出码 {code}。");
+        return code == 0;
     }
 
     private void CancelButton_Click(object? sender, RoutedEventArgs e)

@@ -17,7 +17,7 @@ public static class Loc
 
     private static readonly Dictionary<string, string> ZhToEn = new(StringComparer.Ordinal)
     {
-        ["Fairies 本地预审（Avalonia） v0.1.4"] = "Fairies Local Review (Avalonia) v0.1.4",
+        ["Fairies 本地预审（Avalonia） v0.1.5"] = "Fairies Local Review (Avalonia) v0.1.5",
         ["仓库路径："] = "Repository path:",
         ["自动检测或选择本地 FFmpeg clone 路径"] = "Auto-detect or select a local FFmpeg clone",
         ["自动检测"] = "Auto-detect",
@@ -100,6 +100,14 @@ public static class Loc
         ["base："] = "base: ",
         ["变更行数："] = "Changes: ",
         ["更新时间："] = "Updated: ",
+        ["批量审查所选"] = "Review selected",
+        ["审查状态"] = "Review status",
+        ["审查中"] = "Reviewing",
+        ["完成"] = "Done",
+        ["已取消"] = "Cancelled",
+        ["已生成 request"] = "Request generated",
+        ["请先在左侧列表多选要审查的 PR（Ctrl/Shift 多选）。"] =
+            "Select multiple PRs with Ctrl/Shift first.",
     };
 
     private static readonly Dictionary<string, string> EnToZh = new(StringComparer.Ordinal);

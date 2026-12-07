@@ -863,6 +863,9 @@ def dedup_with_suffix(name: str, used: set[str]) -> str:
 
 
 def default_cache_path(filename: str) -> Path:
+    cache_root = os.environ.get("FAIRIES_CACHE_DIR", "").strip()
+    if cache_root:
+        return Path(cache_root) / filename
     return Path.home() / ".fairy" / filename
 
 

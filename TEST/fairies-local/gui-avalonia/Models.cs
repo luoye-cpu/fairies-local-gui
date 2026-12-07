@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
 
 namespace FairiesLocalGui.Avalonia;
@@ -9,8 +11,50 @@ namespace FairiesLocalGui.Avalonia;
 /// number/title/state/head_sha/head_ref/base_ref/updated_at/html_url/mergeable/
 /// additions/deletions/changed_files/user.login（另保留 author 兼容）。
 /// </summary>
-public sealed class PrListItem
+public sealed class PrListItem : INotifyPropertyChanged
 {
+    private string _reviewState = "—";
+    private bool _isSelectedForReview;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void OnPropertyChanged([CallerMemberName] string? name = null)
+        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+
+    /// <summary>该 PR 自己的审查进度，互不影响。</summary>
+    [JsonIgnore]
+    public string ReviewState
+    {
+        get => _reviewState;
+        set
+        {
+            if (_reviewState == value)
+            {
+                return;
+            }
+
+            _reviewState = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>批量审查勾选状态（不依赖 DataGrid 的 Ctrl/Shift 选择）。</summary>
+    [JsonIgnore]
+    public bool IsSelectedForReview
+    {
+        get => _isSelectedForReview;
+        set
+        {
+            if (_isSelectedForReview == value)
+            {
+                return;
+            }
+
+            _isSelectedForReview = value;
+            OnPropertyChanged();
+        }
+    }
+
     [JsonPropertyName("number")]
     public int Number { get; set; }
 

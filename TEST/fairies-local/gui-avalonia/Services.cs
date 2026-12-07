@@ -298,6 +298,37 @@ public sealed class BackendService
         return response?.Models ?? new List<ModelInfo>();
     }
 
+    private static string? FindGitExecutable()
+    {
+        var candidates = new List<string>();
+        var vsRoot = @"C:\Program Files\Microsoft Visual Studio";
+        if (Directory.Exists(vsRoot))
+        {
+            foreach (var vs in Directory.GetDirectories(vsRoot))
+            {
+                foreach (var edition in Directory.GetDirectories(vs))
+                {
+                    candidates.Add(Path.Combine(
+                        edition,
+                        "Common7", "IDE", "CommonExtensions", "Microsoft", "TeamFoundation",
+                        "Team Explorer", "Git", "cmd", "git.exe"));
+                }
+            }
+        }
+
+        candidates.Add(@"C:\Program Files\Git\ucrt64\bin\git.exe");
+        candidates.Add(@"C:\Program Files\Git\cmd\git.exe");
+        foreach (var candidate in candidates)
+        {
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
     private ProcessStartInfo BuildPsi()
     {
         var psi = new ProcessStartInfo
@@ -317,6 +348,7 @@ public sealed class BackendService
         // 强制 Python 以 UTF-8 处理 stdio，避免中文 locale 下解码错位。
         psi.Environment["PYTHONUTF8"] = "1";
         psi.Environment["PYTHONIOENCODING"] = "utf-8";
+        psi.Environment["FAIRIES_CACHE_DIR"] = Path.Combine(WorkspaceRoot, "t", "fairies-local", "cache");
 
         // 本机 git 默认不在 PATH，补上（与 run-local-review.ps1 一致）。
         const string gitCmd = @"C:\Program Files\Git\cmd";
@@ -329,6 +361,12 @@ public sealed class BackendService
             {
                 psi.Environment["PATH"] = gitCmd + ";" + path;
             }
+        }
+
+        var gitExe = FindGitExecutable();
+        if (gitExe != null)
+        {
+            psi.Environment["GIT_EXE"] = gitExe;
         }
 
         return psi;

@@ -46,13 +46,17 @@ from dataclasses import dataclass, field
 from functools import partial
 import json
 import logging
+import os
 import re
 import socket
 import time
 from typing import Callable, Iterator, Sequence
 import uuid
 
-import httpx
+try:
+    import httpx2 as httpx
+except ImportError:
+    import httpx
 from openai import (APIConnectionError, APIError, BadRequestError, DefaultHttpxClient, OpenAI,
                     RateLimitError)
 
@@ -139,6 +143,20 @@ OPENAI_TCP_KEEPALIVE_SOCKET_OPTIONS = [
     (socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 30),
     (socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 8),
 ]
+
+
+def openai_file_uploads_supported() -> bool:
+    """Whether the configured OpenAI-compatible endpoint has a Files API.
+
+    Magpie and some other gateways expose /v1/responses but not /v1/files.
+    Inline the patch/source bundle for those gateways instead of uploading.
+    Set FAIRIES_FORCE_FILE_UPLOADS=1 to restore the original behavior.
+    """
+    if os.environ.get("FAIRIES_FORCE_FILE_UPLOADS", "").strip() == "1":
+        return True
+    base = os.environ.get("OPENAI_BASE_URL", "").strip()
+    return not base or "api.openai.com" in base.lower()
+
 
 
 def make_openai_http_client() -> DefaultHttpxClient:
@@ -938,16 +956,21 @@ class OpenAIReviewer(Reviewer):
         ]
         if res.patch_file_id is not None:
             content.append({"type": "input_file", "file_id": res.patch_file_id})
+        elif ctx.patch_text:
+            content.append({"type": "input_text", "text": "PATCH:\n" + ctx.patch_text})
         content.extend({"type": "input_text", "text": text} for text in user_texts[1:])
         if ctx.source_bundle is not None:
-            source_file_id = upload_text_file(
-                client,
-                filename="source_bundle.txt",
-                text=ctx.source_bundle,
-                verbose=args.verbose,
-            )
-            res.uploaded_file_ids.append(source_file_id)
-            content.append({"type": "input_file", "file_id": source_file_id})
+            if openai_file_uploads_supported():
+                source_file_id = upload_text_file(
+                    client,
+                    filename="source_bundle.txt",
+                    text=ctx.source_bundle,
+                    verbose=args.verbose,
+                )
+                res.uploaded_file_ids.append(source_file_id)
+                content.append({"type": "input_file", "file_id": source_file_id})
+            else:
+                content.append({"type": "input_text", "text": "SOURCE BUNDLE:\n" + ctx.source_bundle})
 
         reviewer_features: set[str] = set()
         if ctx.source_bundle is not None:

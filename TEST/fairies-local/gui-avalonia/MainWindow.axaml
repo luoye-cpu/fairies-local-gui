@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="FairiesLocalGui.Avalonia.MainWindow"
-        Title="Fairies 本地预审（Avalonia） v0.1.4"
+        Title="Fairies 本地预审（Avalonia） v0.1.5"
         Width="1280" Height="860"
         WindowStartupLocation="CenterScreen"
         Opened="Window_Opened" Closing="Window_Closing">
@@ -40,6 +40,8 @@
             <ComboBox x:Name="StateCombo" Width="110" Height="30" Margin="4,0,16,0"/>
             <Button x:Name="RefreshButton" Content="刷新我的 PR" Width="120" Height="30"
                     Click="RefreshButton_Click"/>
+            <Button x:Name="BatchReviewButton" Content="批量审查所选" Width="120" Height="30" Margin="6,0,0,0"
+                    Click="BatchReviewButton_Click"/>
             <TextBlock Text="语言 / Language：" VerticalAlignment="Center" Margin="16,0,0,0"/>
             <ComboBox x:Name="LanguageCombo" Width="90" Height="30" Margin="4,0,0,0"
                       SelectionChanged="LanguageCombo_SelectionChanged"/>
@@ -56,21 +58,36 @@
             <Grid Grid.Column="0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="2.2*"/>
+                    <RowDefinition Height="6"/>
                     <RowDefinition Height="1*"/>
                 </Grid.RowDefinitions>
                 <DataGrid x:Name="PrGrid" Grid.Row="0"
                           AutoGenerateColumns="False" IsReadOnly="True"
-                          SelectionMode="Single"
+                          SelectionMode="Extended"
+                          CanUserResizeColumns="True"
+                          CanUserSortColumns="True"
+                          HorizontalScrollBarVisibility="Auto"
                           SelectionChanged="PrGrid_SelectionChanged">
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="编号" Binding="{Binding Number}" Width="64"/>
-                        <DataGridTextColumn Header="标题" Binding="{Binding Title}" Width="*"/>
-                        <DataGridTextColumn Header="状态" Binding="{Binding State}" Width="80"/>
-                        <DataGridTextColumn Header="head SHA" Binding="{Binding HeadShaShort}" Width="130"/>
-                        <DataGridTextColumn Header="更新时间" Binding="{Binding UpdatedAt}" Width="170"/>
+                        <DataGridTextColumn Header="标题" Binding="{Binding Title}" Width="*" MinWidth="280"/>
+                        <DataGridTextColumn Header="状态" Binding="{Binding State}" Width="75"/>
+                        <DataGridTextColumn Header="head SHA" Binding="{Binding HeadShaShort}" Width="120"/>
+                        <DataGridTextColumn Header="更新时间" Binding="{Binding UpdatedAt}" Width="155"/>
+                        <DataGridTextColumn Header="审查状态" Binding="{Binding ReviewState}" Width="95"/>
+                        <DataGridTemplateColumn Header="选择" Width="55">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <CheckBox IsChecked="{Binding IsSelectedForReview, Mode=TwoWay}"
+                                              HorizontalAlignment="Center"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
                     </DataGrid.Columns>
                 </DataGrid>
-                <Border Grid.Row="1" Margin="0,6,0,0" BorderBrush="#DDDDDD" BorderThickness="1" Padding="8">
+                <GridSplitter Grid.Row="1" ResizeDirection="Rows" HorizontalAlignment="Stretch"
+                              Background="#DDDDDD"/>
+                <Border Grid.Row="2" Margin="0,4,0,0" BorderBrush="#DDDDDD" BorderThickness="1" Padding="8">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <TextBlock x:Name="PrDetailText" Text="尚未选择 PR。" TextWrapping="Wrap" FontSize="12"/>
                     </ScrollViewer>

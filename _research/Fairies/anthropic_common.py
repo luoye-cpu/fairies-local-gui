@@ -42,7 +42,10 @@ import logging
 import re
 import time
 
-import httpx
+try:
+    import httpx2 as httpx
+except ImportError:
+    import httpx
 
 from common import JsonObject
 
