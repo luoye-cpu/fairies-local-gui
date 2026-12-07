@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="FairiesLocalGui.Avalonia.MainWindow"
-        Title="Fairies 本地预审（Avalonia） v0.1.6"
+        Title="Fairies 本地预审（Avalonia） v0.1.7"
         Width="1280" Height="860"
         WindowStartupLocation="CenterScreen"
         Opened="Window_Opened" Closing="Window_Closing">
@@ -98,6 +98,14 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel>
                         <TextBlock Text="审查设置" FontWeight="Bold" FontSize="14" Margin="0,0,0,8"/>
+                        <WrapPanel Margin="0,0,0,8">
+                            <Button x:Name="SavePerPrButton" Content="保存为当前 PR" Height="28"
+                                    Padding="8,0" Margin="0,0,6,0" Click="SavePerPrButton_Click"/>
+                            <Button x:Name="ClearPerPrButton" Content="清除 PR 配置" Height="28"
+                                    Padding="8,0" Margin="0,0,6,0" Click="ClearPerPrButton_Click"/>
+                            <TextBlock x:Name="PrProfileText" Text="全局默认" FontSize="11"
+                                       Foreground="#666666" VerticalAlignment="Center"/>
+                        </WrapPanel>
 
                         <TextBlock Text="API"/>
                         <Border Background="#E4E4E7" CornerRadius="6" Padding="3" Margin="0,2,0,4">

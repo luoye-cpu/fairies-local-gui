@@ -1,6 +1,6 @@
 # Fairies Local GUI (unofficial)
 
-**Version: 0.1.6**
+**Version: 0.1.7**
 
 **Unofficial** local PR pre-review GUI for [Fairies](https://code.ffmpeg.org/michaelni/Fairies). Not affiliated with or endorsed by michaelni, Fairies, or FFmpeg.
 
@@ -23,12 +23,13 @@ The GUI only reads PR data and writes local verdict files. It never posts commen
 - Automatic local FFmpeg repository detection; missing PR base/head commits are fetched automatically from Forgejo when possible.
 - Settings are saved to `%APPDATA%\FairiesLocalGui\settings.json`; if that is not writable, the GUI falls back to `%LOCALAPPDATA%\FairiesLocalGui\settings.json` or `t/fairies-local/settings.json`.
 - API key storage is optional DPAPI-encrypted local storage; plaintext keys are never written.
+- Per-PR profiles: save a separate API type / address / model / effort / facts file / DryRun / API key for individual PRs. Selecting a PR loads its profile; PRs without one use the global defaults, and batch review applies each PR's own profile.
 
 ## Download / run
 
 ### Release package
 
-Extract `FairiesLocalGui-v0.1.6-x64.7z`, then run:
+Extract `FairiesLocalGui-v0.1.7-x64.7z`, then run:
 
 ```text
 TEST\fairies-local\gui-avalonia\bin\Release\net11.0\win-x64\FairiesLocalGui.Avalonia.exe
@@ -88,6 +89,7 @@ This repository includes a source copy of Fairies under `_research/Fairies` for 
 - Primary path: `%APPDATA%\FairiesLocalGui\settings.json`
 - Fallback paths: `%LOCALAPPDATA%\FairiesLocalGui\settings.json` or `t/fairies-local/settings.json`
 - Saved fields: API type/address, model ID, repo path, author, PR state, effort, project facts file, DryRun flag, language, and optional DPAPI-protected API key.
+- Per-PR profiles live in the same `settings.json` under `PrSettings`, keyed by PR number; each entry stores the same fields (including an optional DPAPI-protected key).
 - Delete the active `settings.json` to reset.
 - `FAIRIES_GUI_SETTINGS_PATH` can override the path for portable/testing use.
 

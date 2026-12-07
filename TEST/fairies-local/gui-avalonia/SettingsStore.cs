@@ -24,6 +24,21 @@ public sealed class UserSettings
 
     /// <summary>API Key 的 DPAPI 密文（Base64）；为空表示未保存。</summary>
     public string? ApiKeyProtected { get; set; }
+
+    /// <summary>按 PR 编号保存的独立审查配置；不存在的 PR 使用全局配置。</summary>
+    public Dictionary<int, PrReviewSettings> PrSettings { get; set; } = new();
+}
+
+/// <summary>单个 PR 的独立审查配置。API Key 只保存 DPAPI 密文。</summary>
+public sealed class PrReviewSettings
+{
+    public string? ApiKind { get; set; } = "Responses";
+    public string? ApiBaseUrl { get; set; }
+    public string? ModelId { get; set; }
+    public string? Effort { get; set; }
+    public string? ProjectFactsFile { get; set; }
+    public bool DryRun { get; set; } = true;
+    public string? ApiKeyProtected { get; set; }
 }
 
 /// <summary>

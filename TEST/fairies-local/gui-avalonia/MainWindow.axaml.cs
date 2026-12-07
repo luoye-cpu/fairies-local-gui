@@ -39,6 +39,10 @@ public partial class MainWindow : Window
     private bool _isRefreshingPrs;
     private PrListItem? _lastFailedPr;
     private string? _lastFailedRequestPath;
+    private Dictionary<int, PrReviewSettings> _prSettings = new();
+    private UserSettings? _globalDefaults;
+    private int? _activeProfilePr;
+    private bool _applyingProfileSettings;
     private ApiKind _selectedApiKind = ApiKind.Responses;
     private bool _settingsLoaded;
     private string? _savedModelId;
@@ -120,7 +124,7 @@ public partial class MainWindow : Window
     /// <summary>按当前语言刷新主界面静态文案（不触碰绑定表达式）。</summary>
     private void ApplyLanguage()
     {
-        Title = Loc.T("Fairies 本地预审（Avalonia） v0.1.6");
+        Title = Loc.T("Fairies 本地预审（Avalonia） v0.1.7");
 
         foreach (var visual in this.GetVisualDescendants())
         {
@@ -317,6 +321,8 @@ public partial class MainWindow : Window
         try
         {
             var s = SettingsStore.Load();
+            _globalDefaults = s;
+            _prSettings = s.PrSettings ?? new Dictionary<int, PrReviewSettings>();
             Loc.SetLanguage(s.Language);
             LanguageCombo.SelectedItem = Loc.Current == AppLanguage.English ? "English" : "中文";
             RefreshEffortItems();
@@ -376,49 +382,29 @@ public partial class MainWindow : Window
 
     private void SaveSettings()
     {
-        if (!_settingsLoaded)
+        if (!_settingsLoaded || _applyingProfileSettings)
         {
             return;
         }
 
         try
         {
-            var selectedEffort = EffortCombo.SelectedIndex == 0
-                ? "默认（不追加）"
-                : EffortCombo.SelectedItem as string;
-
-            var s = new UserSettings
+            if (_activeProfilePr is int activePr)
             {
-                ApiKind = _selectedApiKind.ToString(),
-                ApiBaseUrl = ApiBaseUrlText.Text?.Trim(),
-                ModelId = (ModelBox.SelectedItem as ModelInfo)?.Id,
-                RepoPath = RepoPathBox.Text?.Trim(),
-                Author = AuthorBox.Text?.Trim(),
-                State = StateCombo.SelectedItem as string,
-                Effort = selectedEffort,
-                Language = Loc.Current == AppLanguage.English ? "en" : "zh",
-                ProjectFactsFile = ProjectFactsBox.Text?.Trim(),
-                DryRun = DryRunCheck.IsChecked == true,
-                SaveApiKey = SaveApiKeyCheck.IsChecked == true,
-            };
-
-            if (s.SaveApiKey && !string.IsNullOrEmpty(ApiKeyBox.Text))
-            {
-                var enc = SettingsStore.ProtectString(ApiKeyBox.Text);
-                if (enc == null)
-                {
-                    Log("API Key 无法加密保存，本次不保存");
-                    s.ApiKeyProtected = null;
-                }
-                else
-                {
-                    s.ApiKeyProtected = enc;
-                }
+                _prSettings[activePr] = CapturePrProfile();
             }
             else
             {
-                s.ApiKeyProtected = null;
+                UpdateGlobalDefaultsFromUi();
             }
+
+            var s = _globalDefaults ?? new UserSettings();
+            s.RepoPath = RepoPathBox.Text?.Trim();
+            s.Author = AuthorBox.Text?.Trim();
+            s.State = StateCombo.SelectedItem as string;
+            s.Language = Loc.Current == AppLanguage.English ? "en" : "zh";
+            s.SaveApiKey = SaveApiKeyCheck.IsChecked == true;
+            s.PrSettings = _prSettings;
 
             SettingsStore.Save(s);
         }
@@ -426,6 +412,210 @@ public partial class MainWindow : Window
         {
             Log("保存设置失败：" + ex.Message);
         }
+    }
+
+    private void SavePerPrButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (PrGrid.SelectedItem is not PrListItem pr)
+        {
+            ReportWarning("请先在左侧列表选择一个 PR。");
+            return;
+        }
+
+        _prSettings[pr.Number] = CapturePrProfile();
+        _activeProfilePr = pr.Number;
+        PrProfileText.Text = Loc.Current == AppLanguage.English ? $"PR #{pr.Number} profile" : $"PR #{pr.Number} 独立配置";
+        SaveSettings();
+        Log($"已保存 PR #{pr.Number} 的独立审查配置。");
+    }
+
+    private void ClearPerPrButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (PrGrid.SelectedItem is not PrListItem pr)
+        {
+            ReportWarning("请先在左侧列表选择一个 PR。");
+            return;
+        }
+
+        _prSettings.Remove(pr.Number);
+        _activeProfilePr = null;
+        ApplyGlobalDefaults();
+        SaveSettings();
+        Log($"已清除 PR #{pr.Number} 的独立审查配置，恢复全局默认。");
+    }
+
+    private void ApplyProfileForPr(PrListItem? pr)
+    {
+        if (pr != null && _prSettings.TryGetValue(pr.Number, out var profile))
+        {
+            ApplyPrProfile(profile, pr.Number);
+        }
+        else
+        {
+            ApplyGlobalDefaults();
+        }
+    }
+
+    private void ApplyGlobalDefaults()
+    {
+        if (_globalDefaults == null)
+        {
+            return;
+        }
+
+        _applyingProfileSettings = true;
+        try
+        {
+            if (Enum.TryParse<ApiKind>(_globalDefaults.ApiKind, ignoreCase: true, out var kind))
+            {
+                _selectedApiKind = kind;
+            }
+
+            UpdateApiKindUi();
+            ApiBaseUrlText.Text = _globalDefaults.ApiBaseUrl ?? "";
+            SelectModelById(_globalDefaults.ModelId);
+            SetEffortFromSaved(_globalDefaults.Effort);
+            ProjectFactsBox.Text = _globalDefaults.ProjectFactsFile ?? "";
+            DryRunCheck.IsChecked = _globalDefaults.DryRun;
+            ApplySavedKey(_globalDefaults.ApiKeyProtected);
+            _activeProfilePr = null;
+            PrProfileText.Text = Loc.T("全局默认");
+        }
+        finally
+        {
+            _applyingProfileSettings = false;
+        }
+    }
+
+    private void ApplyPrProfile(PrReviewSettings profile, int prNumber)
+    {
+        _applyingProfileSettings = true;
+        try
+        {
+            if (Enum.TryParse<ApiKind>(profile.ApiKind, ignoreCase: true, out var kind))
+            {
+                _selectedApiKind = kind;
+            }
+
+            UpdateApiKindUi();
+            ApiBaseUrlText.Text = profile.ApiBaseUrl ?? "";
+            SelectModelById(profile.ModelId);
+            SetEffortFromSaved(profile.Effort);
+            ProjectFactsBox.Text = profile.ProjectFactsFile ?? "";
+            DryRunCheck.IsChecked = profile.DryRun;
+            ApplySavedKey(profile.ApiKeyProtected);
+            _activeProfilePr = prNumber;
+            PrProfileText.Text = Loc.Current == AppLanguage.English
+                ? $"PR #{prNumber} profile"
+                : $"PR #{prNumber} 独立配置";
+        }
+        finally
+        {
+            _applyingProfileSettings = false;
+        }
+    }
+
+    private void ApplySavedKey(string? protectedKey)
+    {
+        // PR 未保存独立 key 时回落到全局 key，避免切换 PR 后沿用上一个 PR 的 key。
+        var effective = protectedKey;
+        if (string.IsNullOrWhiteSpace(effective))
+        {
+            effective = _globalDefaults?.ApiKeyProtected;
+        }
+
+        var keyEnv = KeyEnvFor(_selectedApiKind);
+        var plain = SettingsStore.UnprotectString(effective);
+        if (string.IsNullOrEmpty(plain))
+        {
+            ApiKeyBox.Text = string.Empty;
+            _apiKeys.Remove(keyEnv);
+            return;
+        }
+
+        ApiKeyBox.Text = plain;
+        _apiKeys[keyEnv] = plain;
+    }
+
+    private void SetEffortFromSaved(string? savedEffort)
+    {
+        if (string.IsNullOrWhiteSpace(savedEffort)
+            || EffortCombo.ItemsSource is not IEnumerable<string> efforts)
+        {
+            return;
+        }
+
+        var normalized = savedEffort == "默认（不追加）" ? Loc.T("默认（不追加）") : savedEffort;
+        if (efforts.Contains(normalized))
+        {
+            EffortCombo.SelectedItem = normalized;
+        }
+        else
+        {
+            EffortCombo.SelectedIndex = 0;
+        }
+    }
+
+    private void SelectModelById(string? modelId)
+    {
+        if (string.IsNullOrWhiteSpace(modelId))
+        {
+            ModelBox.SelectedItem = null;
+            return;
+        }
+
+        var model = _lastModels.FirstOrDefault(m => string.Equals(m.Id, modelId, StringComparison.Ordinal));
+        if (model == null)
+        {
+            model = new ModelInfo { Id = modelId, DisplayName = modelId };
+            _lastModels.Insert(0, model);
+            ModelBox.ItemsSource = null;
+            ModelBox.ItemsSource = _lastModels;
+        }
+
+        ModelBox.SelectedItem = model;
+    }
+
+    private PrReviewSettings CapturePrProfile()
+    {
+        var profile = new PrReviewSettings
+        {
+            ApiKind = _selectedApiKind.ToString(),
+            ApiBaseUrl = ApiBaseUrlText.Text?.Trim(),
+            ModelId = (ModelBox.SelectedItem as ModelInfo)?.Id,
+            Effort = EffortCombo.SelectedIndex == 0
+                ? "默认（不追加）"
+                : EffortCombo.SelectedItem as string,
+            ProjectFactsFile = ProjectFactsBox.Text?.Trim(),
+            DryRun = DryRunCheck.IsChecked == true,
+        };
+
+        if (SaveApiKeyCheck.IsChecked == true && !string.IsNullOrWhiteSpace(ApiKeyBox.Text))
+        {
+            profile.ApiKeyProtected = SettingsStore.ProtectString(ApiKeyBox.Text);
+        }
+
+        return profile;
+    }
+
+    private void UpdateGlobalDefaultsFromUi()
+    {
+        if (_globalDefaults == null)
+        {
+            return;
+        }
+
+        _globalDefaults.ApiKind = _selectedApiKind.ToString();
+        _globalDefaults.ApiBaseUrl = ApiBaseUrlText.Text?.Trim();
+        _globalDefaults.ModelId = (ModelBox.SelectedItem as ModelInfo)?.Id;
+        _globalDefaults.Effort = EffortCombo.SelectedIndex == 0
+            ? "默认（不追加）"
+            : EffortCombo.SelectedItem as string;
+        _globalDefaults.ProjectFactsFile = ProjectFactsBox.Text?.Trim();
+        _globalDefaults.DryRun = DryRunCheck.IsChecked == true;
+        _globalDefaults.ApiKeyProtected = SaveApiKeyCheck.IsChecked == true && !string.IsNullOrWhiteSpace(ApiKeyBox.Text)
+            ? SettingsStore.ProtectString(ApiKeyBox.Text)
+            : null;
     }
 
     // ---------- 刷新 PR ----------
@@ -508,6 +698,11 @@ public partial class MainWindow : Window
                 $"{Loc.T("变更行数：")}{pr.ChangesDisplay}\n" +
                 $"{Loc.T("更新时间：")}{pr.UpdatedAt}\n" +
                 $"URL：{pr.HtmlUrl}";
+
+            if (_settingsLoaded && !_isRunning && !_applyingProfileSettings)
+            {
+                ApplyProfileForPr(pr);
+            }
         }
     }
 
@@ -636,6 +831,7 @@ public partial class MainWindow : Window
             SetStatus("运行中", $"批量审查 0/{selected.Count} …");
 
             var failed = 0;
+            var originalSelection = PrGrid.SelectedItem as PrListItem;
             for (var i = 0; i < selected.Count; i++)
             {
                 var pr = selected[i];
@@ -645,6 +841,7 @@ public partial class MainWindow : Window
                     break;
                 }
 
+                ApplyProfileForPr(pr);
                 pr.ReviewState = Loc.T("审查中");
                 SetStatus("运行中", $"批量审查 {i + 1}/{selected.Count}：PR #{pr.Number}");
                 try
@@ -673,6 +870,7 @@ public partial class MainWindow : Window
             }
 
             SetStatus(failed == 0 ? "成功" : "失败", $"批量审查结束（{selected.Count} 个 PR，失败 {failed} 个）。");
+            ApplyProfileForPr(originalSelection);
         }
         finally
         {
