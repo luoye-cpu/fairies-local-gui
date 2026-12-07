@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="FairiesLocalGui.Avalonia.MainWindow"
-        Title="Fairies 本地预审（Avalonia） v0.1.5"
+        Title="Fairies 本地预审（Avalonia） v0.1.6"
         Width="1280" Height="860"
         WindowStartupLocation="CenterScreen"
         Opened="Window_Opened" Closing="Window_Closing">
@@ -199,6 +199,8 @@
                                     Margin="0,0,8,8" Click="GenerateButton_Click"/>
                             <Button x:Name="ReviewButton" Content="开始审查" Width="92" Height="30"
                                     Margin="0,0,8,8" Click="ReviewButton_Click"/>
+                            <Button x:Name="RetryReviewButton" Content="换模型重跑" Width="110" Height="30"
+                                    IsEnabled="False" Margin="0,0,8,8" Click="RetryReviewButton_Click"/>
                             <Button x:Name="CancelButton" Content="取消" Width="70" Height="30"
                                     Margin="0,0,8,8" IsEnabled="False" Click="CancelButton_Click"/>
                             <Button x:Name="OpenOutputButton" Content="打开输出目录" Height="30"

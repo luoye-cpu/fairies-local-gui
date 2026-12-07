@@ -1,6 +1,6 @@
 # Fairies Local GUI (unofficial)
 
-**Version: 0.1.5**
+**Version: 0.1.6**
 
 **Unofficial** local PR pre-review GUI for [Fairies](https://code.ffmpeg.org/michaelni/Fairies). Not affiliated with or endorsed by michaelni, Fairies, or FFmpeg.
 
@@ -28,7 +28,7 @@ The GUI only reads PR data and writes local verdict files. It never posts commen
 
 ### Release package
 
-Extract `FairiesLocalGui-v0.1.5-x64.7z`, then run:
+Extract `FairiesLocalGui-v0.1.6-x64.7z`, then run:
 
 ```text
 TEST\fairies-local\gui-avalonia\bin\Release\net11.0\win-x64\FairiesLocalGui.Avalonia.exe
@@ -56,6 +56,12 @@ pwsh -File TEST\fairies-local\build-gui-exe.ps1
 4. Enter the API address and API key.
 5. Click **刷新模型列表** and select a model.
 6. Select one or more PRs, then use **开始审查** or **批量审查所选**.
+
+### Review retry / switch model
+
+- Connection errors, timeouts, 429 and 5xx responses are retried automatically up to 3 attempts with the same model.
+- After the retries are exhausted, select another model in the Model dropdown and click **换模型重跑** to rerun the same review with the new model.
+- Provider policy errors such as HTTP 403 `client_not_allowed` are not retried; switch to a model/provider that permits SDK access.
 
 ### Model/provider note
 

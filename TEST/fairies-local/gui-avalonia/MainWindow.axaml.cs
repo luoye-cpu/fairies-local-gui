@@ -37,6 +37,8 @@ public partial class MainWindow : Window
     private string? _currentOutputDir;
     private bool _isRunning;
     private bool _isRefreshingPrs;
+    private PrListItem? _lastFailedPr;
+    private string? _lastFailedRequestPath;
     private ApiKind _selectedApiKind = ApiKind.Responses;
     private bool _settingsLoaded;
     private string? _savedModelId;
@@ -301,7 +303,7 @@ public partial class MainWindow : Window
         BrowseFactsButton.IsEnabled = !busy;
         CancelButton.IsEnabled = busy;
         ReviewButton.IsEnabled = !busy && _selectedApiKind != ApiKind.SystemOne;
-        BatchReviewButton.IsEnabled = !busy && _selectedApiKind != ApiKind.SystemOne;
+        RetryReviewButton.IsEnabled = !busy && _lastFailedPr != null && _selectedApiKind != ApiKind.SystemOne;
         RefreshModelsButton.IsEnabled = !busy && _service != null;
 
     }
@@ -680,7 +682,18 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task RunSingleReviewAsync(PrListItem pr)
+    private async void RetryReviewButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_lastFailedPr is not PrListItem pr)
+        {
+            ReportWarning("没有可重跑的审查任务。");
+            return;
+        }
+
+        await RunSingleReviewAsync(pr, _lastFailedRequestPath);
+    }
+
+    private async Task RunSingleReviewAsync(PrListItem pr, string? existingRequestPath = null)
     {
         if (_selectedApiKind == ApiKind.SystemOne)
         {
@@ -700,10 +713,21 @@ public partial class MainWindow : Window
             _runLog.Clear();
             SetStatus("运行中", "准备审查 …");
             pr.ReviewState = Loc.T("审查中");
-            var ok = await RunReviewForPrAsync(pr, _cts.Token);
+            var ok = await RunReviewForPrAsync(pr, _cts.Token, existingRequestPath);
             pr.ReviewState = DryRunCheck.IsChecked == true
                 ? Loc.T("已生成 request")
                 : ok ? Loc.T("完成") : Loc.T("失败");
+            if (ok)
+            {
+                if (ReferenceEquals(_lastFailedPr, pr))
+                {
+                    _lastFailedPr = null;
+                }
+            }
+            else
+            {
+                _lastFailedPr = pr;
+            }
         }
         catch (OperationCanceledException)
         {
@@ -713,6 +737,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            _lastFailedPr = pr;
             pr.ReviewState = Loc.T("失败");
             HandleError("审查失败", ex);
         }
@@ -724,10 +749,12 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task<bool> RunReviewForPrAsync(PrListItem pr, CancellationToken ct)
+    private async Task<bool> RunReviewForPrAsync(PrListItem pr, CancellationToken ct, string? existingRequestPath = null)
     {
         _runLog.Clear();
-        var requestPath = await BuildRequestAsync(pr, ct);
+        var requestPath = string.IsNullOrWhiteSpace(existingRequestPath)
+            ? await BuildRequestAsync(pr, ct)
+            : existingRequestPath;
 
         if (DryRunCheck.IsChecked == true)
         {
@@ -745,32 +772,78 @@ public partial class MainWindow : Window
         }
 
         var env = BuildEnv();
-        Log($"PR #{pr.Number} 调用审查：model={spec}");
-        SetStatus("运行中", $"审查中（PR #{pr.Number}，{spec}）…");
-
-        void RunLog(string line)
+        const int maxAttempts = 3;
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            _runLog.AppendLine(line);
-            Log(line);
+            var attemptLines = new List<string>();
+            void RunLog(string line)
+            {
+                _runLog.AppendLine(line);
+                Log(line);
+                attemptLines.Add(line);
+            }
+
+            Log($"PR #{pr.Number} 调用审查：model={spec}（第 {attempt}/{maxAttempts} 次）");
+            SetStatus("运行中", $"审查中（PR #{pr.Number}，{spec}，第 {attempt}/{maxAttempts} 次）…");
+
+            var (code, stdout) = await _service!.RunReviewAsync(
+                repo,
+                spec,
+                facts.Length > 0 ? facts : null,
+                requestPath,
+                env,
+                RunLog,
+                ct);
+
+            SaveVerdict(stdout);
+            SaveReviewLog();
+
+            if (code == 0)
+            {
+                var verdict = ParseVerdict(stdout);
+                ShowVerdict(verdict, stdout);
+                Log($"PR #{pr.Number} 审查结束，退出码 0。");
+                SetStatus("成功", $"PR #{pr.Number} 审查结束，退出码 0。");
+                _lastFailedRequestPath = null;
+                return true;
+            }
+
+            var errorText = string.Join("\n", attemptLines);
+            if (IsRetryableReviewError(errorText) && attempt < maxAttempts)
+            {
+                Log($"PR #{pr.Number} 连接中断，准备重连（{attempt}/{maxAttempts - 1}）…");
+                SetStatus("运行中", $"连接中断，正在重连（{attempt}/{maxAttempts - 1}）…");
+                await Task.Delay(TimeSpan.FromSeconds(attempt * 2), ct);
+                continue;
+            }
+
+            ShowVerdict(ParseVerdict(stdout), stdout);
+            Log($"PR #{pr.Number} 审查结束，退出码 {code}。");
+            SetStatus("失败", $"PR #{pr.Number} 审查结束，退出码 {code}。可选择其他模型后点「换模型重跑」。");
+            _lastFailedRequestPath = requestPath;
+            return false;
         }
 
-        var (code, stdout) = await _service!.RunReviewAsync(
-            repo,
-            spec,
-            facts.Length > 0 ? facts : null,
-            requestPath,
-            env,
-            RunLog,
-            ct);
+        return false;
+    }
 
-        SaveVerdict(stdout);
-        SaveReviewLog();
-        var verdict = ParseVerdict(stdout);
-        ShowVerdict(verdict, stdout);
+    private static bool IsRetryableReviewError(string text)
+    {
+        var value = text ?? string.Empty;
+        foreach (var marker in new[]
+                 {
+                     "APIConnectionError", "APITimeoutError", "Connection error", "ConnectionError",
+                     "Timeout", "timed out", "RateLimit", "429", "502", "503", "504",
+                     "ServerError", "Internal Server Error", "temporarily unavailable",
+                 })
+        {
+            if (value.Contains(marker, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
 
-        Log($"PR #{pr.Number} 审查结束，退出码 {code}。");
-        SetStatus(code == 0 ? "成功" : "失败", $"PR #{pr.Number} 审查结束，退出码 {code}。");
-        return code == 0;
+        return false;
     }
 
     private void CancelButton_Click(object? sender, RoutedEventArgs e)

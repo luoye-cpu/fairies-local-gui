@@ -1,6 +1,6 @@
 # Fairies 本地预审工具（Windows）
 
-> 版本：0.1.5
+> 版本：0.1.6
 
 - 仓库路径支持启动时自动检测：环境变量 `FAIRIES_FFMPEG_REPO` / `FFMPEG_REPO`、当前目录/工作区、用户目录常见位置、各盘符下的 `ffmpeg*` 目录；也可点「自动检测」或「浏览…」。检测条件是含 `.git` 和 `libavcodec` 的本地 FFmpeg clone。
 
