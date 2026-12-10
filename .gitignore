@@ -14,3 +14,8 @@ venv/
 settings.json
 t/fairies-local/reviews/
 *.log
+# planning/process documents never ship
+.codeartsdoer/
+10-docs/
+**/design.md
+**/task.md

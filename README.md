@@ -10,6 +10,18 @@ A Windows Avalonia desktop front-end and Python toolchain for running Fairies' r
 
 The GUI only reads PR data and writes local verdict files. It never posts comments, changes labels, or writes back to Forgejo.
 
+## What it is
+
+A small Windows desktop front-end for running Fairies' review wrapper locally on your own Forgejo PRs before submitting them.
+
+- Lists your open PRs from `code.ffmpeg.org` in two tabs: normal open and WIP open.
+- Runs `pr_review_wrapper.py` locally; nothing is posted back to Forgejo.
+- Per-PR settings (API type / model / effort / facts file), batch review with concurrency, segmented review for long PRs, resume after partial failure.
+- Also works on a local git diff or worktree.
+- Writes review output to local `verdict.json` files you can read or grep.
+
+Unofficial; not affiliated with or endorsed by Michael Niedermayer, Fairies, or FFmpeg.
+
 ## Features
 
 - List your Forgejo PRs in two tabs: normal open and WIP open (`draft` flag or `WIP:` / `[WIP]` title prefix).
