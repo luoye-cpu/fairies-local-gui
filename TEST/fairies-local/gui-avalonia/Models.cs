@@ -1,7 +1,9 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json.Serialization;
+using System.Threading;
 
 namespace FairiesLocalGui.Avalonia;
 
@@ -82,6 +84,9 @@ public sealed class PrListItem : INotifyPropertyChanged
     [JsonPropertyName("mergeable")]
     public bool? Mergeable { get; set; }
 
+    [JsonPropertyName("draft")]
+    public bool Draft { get; set; }
+
     [JsonPropertyName("user")]
     public PrUser? User { get; set; }
 
@@ -109,6 +114,42 @@ public sealed class PrListItem : INotifyPropertyChanged
         Additions is null && Deletions is null
             ? "—"
             : $"+{Additions ?? 0} / -{Deletions ?? 0}（{ChangedFiles ?? 0} 个文件）";
+
+    /// <summary>该 PR 是否正在审查，互不影响。</summary>
+    [JsonIgnore]
+    public bool IsReviewing { get; set; }
+
+    /// <summary>该 PR 独立的日志缓冲。</summary>
+    [JsonIgnore]
+    public StringBuilder LiveLog { get; } = new();
+
+    /// <summary>该 PR 独立的进度值。</summary>
+    [JsonIgnore]
+    public double ProgressValue { get; set; }
+
+    /// <summary>该 PR 独立的进度文本。</summary>
+    [JsonIgnore]
+    public string ProgressText { get; set; } = "";
+
+    /// <summary>该 PR 本次运行的输出目录。</summary>
+    [JsonIgnore]
+    public string? OutputDir { get; set; }
+
+    /// <summary>该 PR 最近一次生成的 request 路径，供重试使用。</summary>
+    [JsonIgnore]
+    public string? LastRequestPath { get; set; }
+
+    /// <summary>该 PR 独立的取消源。</summary>
+    [JsonIgnore]
+    public CancellationTokenSource? Cts { get; set; }
+
+    /// <summary>该 PR 独立的阶段监听器。</summary>
+    [JsonIgnore]
+    public WorksetWatcher? Watcher { get; set; }
+
+    /// <summary>该 PR 的阶段子进程是否运行中。</summary>
+    [JsonIgnore]
+    public bool PhaseProcessRunning { get; set; }
 }
 
 public sealed class PrUser

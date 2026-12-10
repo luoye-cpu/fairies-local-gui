@@ -1,6 +1,6 @@
 # Fairies Local GUI (unofficial)
 
-**Version: 0.1.7**
+**Version: 0.1.8**
 
 **Unofficial** local PR pre-review GUI for [Fairies](https://code.ffmpeg.org/michaelni/Fairies). Not affiliated with or endorsed by michaelni, Fairies, or FFmpeg.
 
@@ -12,14 +12,24 @@ The GUI only reads PR data and writes local verdict files. It never posts commen
 
 ## Features
 
-- List your Forgejo PRs and select one or more for review.
-- Multi-select with per-PR review status and per-PR output directories.
-- Batch review is a sequential queue: each PR has its own request/verdict/log, and one failure does not block later PRs.
+- List your Forgejo PRs in two tabs: normal open and WIP open (`draft` flag or `WIP:` / `[WIP]` title prefix).
+- Per-PR independent review tasks: each PR has its own settings snapshot, cancellation, log, output directory and progress; multiple PRs can run concurrently.
+- Batch review: tick PRs, set a count cap and a concurrency limit.
+- Six-step stage indicator (prepare / triage / review / combine / vet / complete) driven by Fairies' `workset.json`.
+- Double-click a PR to open a detail window with its body, file tree and unified diff with line numbers.
+- Local review history per PR, including failed runs.
+- Resume after partial failure: every segment writes a checkpoint; rerun retries only failed segments.
+- Segmented review: split by target bytes (default 120000; small PRs stay in one segment), per-segment file cap, automatic bisection of failed multi-file segments.
+- Partial failures are reported as `partial` (or `reply_no_verdict` when all segments fail), never as a normal verdict.
+- Streaming responses by default; automatically non-streaming for `flex` / `background` service tiers; truncated streamed JSON is rejected instead of being used.
 - API type selection: `OpenAI` / `Responses` / `Anthropic` / `Gemini` / `System One`.
 - API address and API key are manual inputs; no provider or model presets are bundled.
 - Model list and capabilities are fetched from the selected API's `GET /models` endpoint. Missing capability fields show `未知` rather than being guessed.
 - Dynamic model dropdown that can be refreshed at any time.
-- Chinese/English UI switch; the chosen language is saved in settings.
+- English-first UI with a `zh` / `en` switch; the choice is saved as `language` in `settings.json`.
+- Thinking depth defaults to the model's highest supported `reasoning_levels` value; configurable per PR.
+- Quality parameters exposed (verbosity, reasoning summary, web search, max source files / file bytes / bundle bytes / output tokens). Values below the Fairies defaults are clamped upward, never downward.
+- Optional multi-model ensemble via `extra-model` + `combine-model`.
 - Automatic local FFmpeg repository detection; missing PR base/head commits are fetched automatically from Forgejo when possible.
 - Settings are saved to `%APPDATA%\FairiesLocalGui\settings.json`; if that is not writable, the GUI falls back to `%LOCALAPPDATA%\FairiesLocalGui\settings.json` or `t/fairies-local/settings.json`.
 - API key storage is optional DPAPI-encrypted local storage; plaintext keys are never written.
@@ -29,7 +39,7 @@ The GUI only reads PR data and writes local verdict files. It never posts commen
 
 ### Release package
 
-Extract `FairiesLocalGui-v0.1.7-x64.7z`, then run:
+Extract `FairiesLocalGui-v0.1.8-x64.7z`, then run:
 
 ```text
 TEST\fairies-local\gui-avalonia\bin\Release\net11.0\win-x64\FairiesLocalGui.Avalonia.exe
@@ -103,6 +113,38 @@ t/fairies-local/reviews/gui-<timestamp>-pr<number>/
   verdict.json
   review.log
 ```
+
+## Review stage status and PR detail
+
+### Review stage status
+
+During a review, the "Review status" column shows the actual backend `workset` stage instead of only "reviewing / done".
+
+| Stage | Display | Meaning |
+|---|---|---|
+| Idle | Idle | Not started |
+| Queued | Queued | Waiting to be scheduled |
+| Preparing | Preparing | Generating request |
+| Triaging | Triage | Background triage |
+| Reviewing | Reviewing | Running the review, with `x/y` progress |
+| Combining | Combining | Merging parallel results |
+| Vetting | Vetting | Human verification |
+| Done | Done | Review finished |
+| Failed | Failed | Review failed |
+| Cancelled | Cancelled | Cancelled by user |
+
+- Source: `WorksetWatcher` polls `workset.json` every 500ms; on a missing, malformed, or unparsable file it keeps the last known stage instead of falling back to Idle.
+- Mapping: `triage` → Triage, `review` → Reviewing, `combine` → Combining, `vet` → Vetting, everything else → Preparing.
+- Progress: `reviewer_progress` is rendered as `(done + running) / total`, e.g. "Reviewing (2/3)".
+- The status cell is colored per stage by `ReviewStateBrushConverter` and follows the Chinese/English language switch.
+
+### Double-click to view PR detail
+
+- Double-clicking any PR row opens a standalone `PrDetailWindow` showing title, number, author, base/head, changed file count, labels, and body.
+- The left pane is a file tree grouped by directory; the right pane shows the read-only body on top and the unified diff of the selected file below.
+- Clicking a file switches `DiffViewer` to that file's diff; `Ctrl+C` copies the current file path.
+- Detail data reuses the cached `request.json` when present and generates it on demand otherwise; it does not call the model.
+- Double-clicking an unreviewed PR only generates the request and does not trigger an LLM call.
 
 ## License
 

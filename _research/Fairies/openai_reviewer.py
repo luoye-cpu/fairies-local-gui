@@ -50,6 +50,7 @@ import os
 import re
 import socket
 import time
+from types import SimpleNamespace
 from typing import Callable, Iterator, Sequence
 import uuid
 
@@ -125,6 +126,16 @@ TIER_KWARGS = ("service_tier", "background", "extra_body")
 CONTENT_FLAG_ERROR_CODES = ("cyber_policy", "invalid_prompt")
 
 MAX_FLEX_REFUSALS = 3
+
+# Batch/background service tiers cannot use the streaming Responses path;
+# ``--openai-stream`` falls back to ``responses.create`` for these.
+STREAM_UNSUPPORTED_TIERS = (
+    "flex",
+    "flex-2h",
+    "flex-8h",
+    "background-2h",
+    "background-8h",
+)
 
 # TCP keepalive for every OpenAI HTTP connection. The main
 # ``responses.create`` call is non-streaming, so zero bytes arriving for
@@ -363,17 +374,67 @@ class TierFallbacks:
             {tier_kwarg: kwargs.get(tier_kwarg) for tier_kwarg in TIER_KWARGS})
 
 
+def _create_streaming_response(client: OpenAI, kwargs: ResponseKwargs) -> object:
+    """Run one ``responses.stream`` call and return its final response.
+
+    Events are consumed to keep the stream alive, to let
+    ``abort_if_cancelled`` take effect inside the event loop, and to
+    accumulate ``response.output_text.delta`` text. A stream that ends
+    without ``response.completed`` then still yields the text the model
+    already produced, instead of discarding a fully-answered run; other
+    stream failures propagate unchanged so the existing outer handling
+    decides whether to retry.
+    """
+    text_parts: list[str] = []
+    try:
+        with client.responses.stream(**kwargs) as resp_stream:
+            for event in resp_stream:
+                abort_if_cancelled()
+                if getattr(event, "type", "") == "response.output_text.delta":
+                    delta = getattr(event, "delta", None)
+                    if isinstance(delta, str):
+                        text_parts.append(delta)
+            return resp_stream.get_final_response()
+    except RuntimeError as exc:
+        if "response.completed" not in str(exc):
+            raise
+        text = "".join(text_parts)
+        if not text.strip():
+            raise
+        # A cut-off stream often yields a half-written JSON document; only
+        # treat it as a usable result when it parses completely. Otherwise
+        # keep the failure so callers retry or report the segment as failed.
+        try:
+            json.loads(text)
+        except (ValueError, TypeError) as exc:
+            raise RuntimeError(
+                "stream ended without response.completed and the accumulated output is incomplete"
+            ) from exc
+        logger.warning("stream ended without response.completed; using %d accumulated chars",
+                       len(text))
+        # ``status`` keeps the downstream response inspection (failed-status
+        # and error checks in the callers) working on this synthesized object.
+        return SimpleNamespace(output_text=text, output=[], status="completed")
+
+
 def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
                     what: str, verbose: bool,
-                    fallbacks: TierFallbacks | None = None) -> object:
+                    fallbacks: TierFallbacks | None = None,
+                    stream: bool = False) -> object:
     """``responses.create`` retried while rate limited, waited for while
     it runs in the background.
+
+    With ``stream`` set, a request that is neither background nor on a
+    batch service tier uses ``responses.stream`` instead.
 
     ``kwargs`` moves to the next of ``fallbacks.tier_kwargs`` when the
     model does not support its service tier or completion window, or flex
     capacity was refused ``MAX_FLEX_REFUSALS`` times. A continuation id
     refused as busy twice is replaced in ``kwargs``.
     """
+    if (stream and not kwargs.get("background")
+            and kwargs.get("service_tier") not in STREAM_UNSUPPORTED_TIERS):
+        return _create_streaming_response(client, kwargs)
     fallbacks = fallbacks or TierFallbacks()
     flex_refusals = 0
     busy_refusals = 0
@@ -458,6 +519,7 @@ def run_responses_resolving_podman_shell(
     wrapper_request: JsonObject | None = None,
     parallel_tool_calls: bool = False,
     fallbacks: TierFallbacks | None = None,
+    stream: bool = False,
 ) -> object:
     """Drive ``responses.create`` in a loop until no pending function calls.
 
@@ -495,7 +557,7 @@ def run_responses_resolving_podman_shell(
             abort_if_cancelled()
             with concurrency.slot("openai"):
                 resp = create_response(client, kwargs, what=what_label, verbose=verbose,
-                                       fallbacks=fallbacks)
+                                       fallbacks=fallbacks, stream=stream)
             if debug_dir:
                 conv_path = dump_response_debug_artifacts(
                     resp, kwargs, wrapper_request=wrapper_request,
@@ -908,6 +970,7 @@ class OpenAIReviewer(Reviewer):
         max_output_tokens: int | None = None,
         service_tier: str | None = INHERIT_SERVICE_TIER,
         verbosity: str | None = None,
+        stream: bool = False,
     ) -> None:
         self.args = args
         self.res = resources
@@ -916,6 +979,10 @@ class OpenAIReviewer(Reviewer):
         self.effort = effort
         self.max_output_tokens = max_output_tokens
         self.verbosity = verbosity if verbosity is not None else args.verbosity
+        # Reviewers are built from the shared CLI Namespace
+        # (review_pipeline.make_reviewer), so the --openai-stream flag is
+        # inherited here unless an explicit stream value overrides it.
+        self.stream = stream or bool(getattr(args, "openai_stream", False))
         # An explicit ``service_tier=None`` sends no tier: the triage call
         # is documented (--triage-service-tier) as independent of
         # --service-tier, so it must not inherit it.
@@ -1061,12 +1128,14 @@ class OpenAIReviewer(Reviewer):
                     wrapper_request=ctx.request,
                     parallel_tool_calls=args.podman_parallel_tool_calls,
                     fallbacks=service_tiers,
+                    stream=self.stream,
                 )
             else:
                 abort_if_cancelled()
                 with concurrency.slot("openai"):
                     response = create_response(client, response_kwargs, what="responses.create",
-                                               verbose=args.verbose, fallbacks=service_tiers)
+                                               verbose=args.verbose, fallbacks=service_tiers,
+                                               stream=self.stream)
         except Exception as exc:
             if args.verbose:
                 logger.debug("responses.create failed dt=%.3fs error=%s %s", time.monotonic() - create_started, type(exc).__name__, str(exc).replace("\n", " "))

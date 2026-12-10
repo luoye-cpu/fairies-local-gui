@@ -1,0 +1,33 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:FairiesLocalGui.Avalonia"
+        x:Class="FairiesLocalGui.Avalonia.PrDetailWindow"
+        Title="PR 详情"
+        Width="1100" Height="720"
+        WindowStartupLocation="CenterScreen">
+    <Grid RowDefinitions="Auto,*" Margin="8">
+        <!-- Header: 编号 / 标题 / 作者 / base→head / 增删 / 文件数 / 标签 -->
+        <StackPanel Grid.Row="0" Orientation="Vertical" Margin="8,0,8,6">
+            <TextBlock x:Name="HeaderText" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <TextBlock x:Name="HeaderSubText" TextWrapping="Wrap" Opacity="0.85"/>
+            <TextBlock x:Name="HeaderMetaText" TextWrapping="Wrap" Opacity="0.85"/>
+        </StackPanel>
+
+        <!-- 主体: 左侧文件列表 + 右侧 diff -->
+        <Grid Grid.Row="1" ColumnDefinitions="320,4,*" Margin="8,0,8,8">
+            <ListBox x:Name="FileList" Grid.Column="0"
+                     SelectionMode="Single"
+                     SelectionChanged="OnFileSelectionChanged"/>
+            <GridSplitter Grid.Column="1" ResizeDirection="Columns"/>
+            <Grid Grid.Column="2" RowDefinitions="160,4,*">
+                <TextBox x:Name="BodyBox" Grid.Row="0"
+                         IsReadOnly="True"
+                         AcceptsReturn="True"
+                         TextWrapping="Wrap"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+                <GridSplitter Grid.Row="1" ResizeDirection="Rows"/>
+                <local:DiffViewer x:Name="DiffViewerControl" Grid.Row="2"/>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

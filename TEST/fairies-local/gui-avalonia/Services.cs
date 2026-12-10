@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -155,6 +156,21 @@ public sealed class BackendService
         string model,
         string? projectFactsFile,
         string requestPath,
+        string? worksetPath,
+        string? serviceTier,
+        bool stream,
+        string splitGranularity,
+        string verbosity,
+        string reasoningSummary,
+        string webSearch,
+        int maxSourceFiles,
+        int maxFileBytes,
+        int maxHeaderFileBytes,
+        int maxBundleBytes,
+        int maxOutputTokens,
+        string? extraModelSpec,
+        string? combineModelSpec,
+        double? topP,
         IReadOnlyDictionary<string, string> extraEnv,
         Action<string> onLog,
         CancellationToken ct)
@@ -163,13 +179,80 @@ public sealed class BackendService
         psi.ArgumentList.Add(LocalReviewEntryScript);
         psi.ArgumentList.Add("--repo-root");
         psi.ArgumentList.Add(repoRoot);
-        psi.ArgumentList.Add("--model");
-        psi.ArgumentList.Add(model);
         if (!string.IsNullOrWhiteSpace(projectFactsFile))
         {
             psi.ArgumentList.Add("--project-facts-file");
             psi.ArgumentList.Add(projectFactsFile!);
         }
+
+        // Fairies 仅在传入 --workset-file 时记录阶段，旧调用（null/空）保持原有参数序列。
+        if (!string.IsNullOrWhiteSpace(worksetPath))
+        {
+            psi.ArgumentList.Add("--workset-file");
+            psi.ArgumentList.Add(worksetPath!);
+        }
+
+        // 任何 max-* 低于 Fairies 默认即钳到默认，绝不降质量（R2）。
+        maxSourceFiles = Math.Max(maxSourceFiles, 50);
+        maxFileBytes = Math.Max(maxFileBytes, 500_000);
+        maxHeaderFileBytes = Math.Max(maxHeaderFileBytes, 150_000);
+        maxBundleBytes = Math.Max(maxBundleBytes, 1_000_000);
+        maxOutputTokens = Math.Max(maxOutputTokens, 40_000);
+
+        psi.ArgumentList.Add("--max-bundle-bytes");
+        psi.ArgumentList.Add(maxBundleBytes.ToString(CultureInfo.InvariantCulture));
+        psi.ArgumentList.Add("--max-patch-bytes");
+        psi.ArgumentList.Add("500000");
+        psi.ArgumentList.Add("--max-output-tokens");
+        psi.ArgumentList.Add(maxOutputTokens.ToString(CultureInfo.InvariantCulture));
+
+        // 在既有 --max-* 之后按固定顺序追加质量参数（design C-BACKEND@4）。
+        psi.ArgumentList.Add("--max-source-files");
+        psi.ArgumentList.Add(maxSourceFiles.ToString(CultureInfo.InvariantCulture));
+        psi.ArgumentList.Add("--max-file-bytes");
+        psi.ArgumentList.Add(maxFileBytes.ToString(CultureInfo.InvariantCulture));
+        psi.ArgumentList.Add("--max-header-file-bytes");
+        psi.ArgumentList.Add(maxHeaderFileBytes.ToString(CultureInfo.InvariantCulture));
+        psi.ArgumentList.Add("--verbosity");
+        psi.ArgumentList.Add(verbosity);
+        psi.ArgumentList.Add("--reasoning-summary");
+        psi.ArgumentList.Add(reasoningSummary);
+        psi.ArgumentList.Add("--web-search");
+        psi.ArgumentList.Add(webSearch);
+        if (topP.HasValue)
+        {
+            psi.ArgumentList.Add("--top-p");
+            psi.ArgumentList.Add(topP.Value.ToString(CultureInfo.InvariantCulture));
+        }
+
+        if (!string.IsNullOrWhiteSpace(extraModelSpec))
+        {
+            psi.ArgumentList.Add("--extra-model");
+            psi.ArgumentList.Add(extraModelSpec!);
+        }
+
+        if (!string.IsNullOrWhiteSpace(combineModelSpec))
+        {
+            psi.ArgumentList.Add("--combine-model");
+            psi.ArgumentList.Add(combineModelSpec!);
+        }
+
+        // 仅在明确指定 tier 时透传；空串/null 沿用 Fairies 默认（flex-2h）。
+        if (!string.IsNullOrWhiteSpace(serviceTier))
+        {
+            psi.ArgumentList.Add("--service-tier");
+            psi.ArgumentList.Add(serviceTier!);
+        }
+
+        if (stream)
+        {
+            psi.ArgumentList.Add("--openai-stream");
+        }
+
+        // --model 原样透传，不改写其 effort 后缀；拆分参数沿用同一 baseSpec 与 effort。
+        psi.ArgumentList.Add("--model");
+        psi.ArgumentList.Add(model);
+        AppendSplitModels(psi, model, splitGranularity);
 
         foreach (var kv in extraEnv)
         {
@@ -243,6 +326,32 @@ public sealed class BackendService
     }
 
     /// <summary>
+    /// 创建 workset 文件（内容为 <c>{}</c>）供 Fairies 记录审查阶段。
+    /// 已存在则原样保留，保证同一路径重复调用不会覆盖后端写入的阶段数据。
+    /// </summary>
+    public static void EnsureWorksetFile(string worksetPath)
+    {
+        if (string.IsNullOrWhiteSpace(worksetPath))
+        {
+            throw new ArgumentException("workset 路径不能为空。", nameof(worksetPath));
+        }
+
+        var fullPath = Path.GetFullPath(worksetPath);
+        var dir = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        if (File.Exists(fullPath))
+        {
+            return;
+        }
+
+        File.WriteAllText(fullPath, "{}", new UTF8Encoding(false));
+    }
+
+    /// <summary>
     /// 调用 <c>model_catalog.py</c> 拉取指定 provider 的模型列表。
     /// API key 只通过子进程环境变量注入（不放命令行）；失败抛含后端 error 的异常。
     /// </summary>
@@ -296,6 +405,32 @@ public sealed class BackendService
         }
 
         return response?.Models ?? new List<ModelInfo>();
+    }
+
+    /// <summary>按拆分粒度追加 --triage-model / --vet-model，复用 --model 的 baseSpec 与 effort。</summary>
+    private static void AppendSplitModels(ProcessStartInfo psi, string model, string splitGranularity)
+    {
+        var at = model.IndexOf('@');
+        var baseSpec = at >= 0 ? model.Substring(0, at) : model;
+        var effort = at >= 0 && at + 1 < model.Length ? model.Substring(at + 1) : "max";
+        var splitModel = baseSpec + "@" + effort;
+
+        switch (splitGranularity)
+        {
+            case "off":
+                break;
+            case "triage":
+                psi.ArgumentList.Add("--triage-model");
+                psi.ArgumentList.Add(splitModel);
+                break;
+            default:
+                // triage-vet 及未知值统一按 triage-vet 处理。
+                psi.ArgumentList.Add("--triage-model");
+                psi.ArgumentList.Add(splitModel);
+                psi.ArgumentList.Add("--vet-model");
+                psi.ArgumentList.Add(splitModel);
+                break;
+        }
     }
 
     private static string? FindGitExecutable()

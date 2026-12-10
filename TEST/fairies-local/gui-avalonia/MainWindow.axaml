@@ -1,10 +1,14 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="FairiesLocalGui.Avalonia.MainWindow"
-        Title="Fairies 本地预审（Avalonia） v0.1.7"
+        xmlns:local="clr-namespace:FairiesLocalGui.Avalonia"
+        Title="Fairies 本地预审（Avalonia） v0.1.8"
         Width="1280" Height="860"
         WindowStartupLocation="CenterScreen"
         Opened="Window_Opened" Closing="Window_Closing">
+    <Window.Resources>
+        <local:ReviewStateBrushConverter x:Key="ReviewStateBrush"/>
+    </Window.Resources>
     <Grid Margin="8">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -40,11 +44,29 @@
             <ComboBox x:Name="StateCombo" Width="110" Height="30" Margin="4,0,16,0"/>
             <Button x:Name="RefreshButton" Content="刷新我的 PR" Width="120" Height="30"
                     Click="RefreshButton_Click"/>
-            <Button x:Name="BatchReviewButton" Content="批量审查所选" Width="120" Height="30" Margin="6,0,0,0"
+
+            <TextBlock Text="批量数量：" VerticalAlignment="Center" Margin="16,0,0,0"/>
+            <TextBox x:Name="BatchCountBox" Width="50" Height="30" Text="10" Margin="4,0"
+                     VerticalContentAlignment="Center"/>
+            <TextBlock Text="并发：" VerticalAlignment="Center"/>
+            <TextBox x:Name="BatchConcurrencyBox" Width="45" Height="30" Text="3" Margin="4,0,12,0"
+                     VerticalContentAlignment="Center"/>
+            <Button x:Name="BatchReviewButton" Content="批量审查" Width="100" Height="30"
                     Click="BatchReviewButton_Click"/>
+            <Button x:Name="SelectAllButton" Content="全选" Width="70" Height="30" Margin="4,0,0,0"
+                    Click="SelectAllButton_Click"/>
+            <Button x:Name="ClearSelectionButton" Content="清空" Width="70" Height="30" Margin="4,0,0,0"
+                    Click="ClearSelectionButton_Click"/>
+
             <TextBlock Text="语言 / Language：" VerticalAlignment="Center" Margin="16,0,0,0"/>
             <ComboBox x:Name="LanguageCombo" Width="90" Height="30" Margin="4,0,0,0"
                       SelectionChanged="LanguageCombo_SelectionChanged"/>
+
+            <TabControl x:Name="PrTabs" Height="30" Margin="16,0,0,0"
+                        SelectionChanged="PrTabs_SelectionChanged">
+                <TabItem Header="正常 open"/>
+                <TabItem Header="WIP open"/>
+            </TabControl>
         </StackPanel>
 
         <!-- 主区 -->
@@ -67,15 +89,10 @@
                           CanUserResizeColumns="True"
                           CanUserSortColumns="True"
                           HorizontalScrollBarVisibility="Auto"
-                          SelectionChanged="PrGrid_SelectionChanged">
+                          SelectionChanged="PrGrid_SelectionChanged"
+                          DoubleTapped="PrGrid_DoubleTapped">
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="编号" Binding="{Binding Number}" Width="64"/>
-                        <DataGridTextColumn Header="标题" Binding="{Binding Title}" Width="*" MinWidth="280"/>
-                        <DataGridTextColumn Header="状态" Binding="{Binding State}" Width="75"/>
-                        <DataGridTextColumn Header="head SHA" Binding="{Binding HeadShaShort}" Width="120"/>
-                        <DataGridTextColumn Header="更新时间" Binding="{Binding UpdatedAt}" Width="155"/>
-                        <DataGridTextColumn Header="审查状态" Binding="{Binding ReviewState}" Width="95"/>
-                        <DataGridTemplateColumn Header="选择" Width="55">
+                        <DataGridTemplateColumn Header="批量" Width="50">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
                                     <CheckBox IsChecked="{Binding IsSelectedForReview, Mode=TwoWay}"
@@ -83,6 +100,22 @@
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
+                        <DataGridTextColumn Header="编号" Binding="{Binding Number}" Width="64"/>
+                        <DataGridTextColumn Header="标题" Binding="{Binding Title}" Width="*" MinWidth="280"/>
+                        <DataGridTextColumn Header="状态" Binding="{Binding State}" Width="75"/>
+                        <DataGridTextColumn Header="head SHA" Binding="{Binding HeadShaShort}" Width="120"/>
+                        <DataGridTextColumn Header="更新时间" Binding="{Binding UpdatedAt}" Width="155"/>
+                        <DataGridTemplateColumn Header="审查状态" Width="95">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Border Padding="3" CornerRadius="3"
+                                            Background="{Binding ReviewState, Converter={StaticResource ReviewStateBrush}}">
+                                        <TextBlock Text="{Binding ReviewState}" TextTrimming="CharacterEllipsis"/>
+                                    </Border>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
                     </DataGrid.Columns>
                 </DataGrid>
                 <GridSplitter Grid.Row="1" ResizeDirection="Rows" HorizontalAlignment="Stretch"
@@ -97,6 +130,7 @@
             <Border Grid.Column="2" BorderBrush="#DDDDDD" BorderThickness="1" Padding="8">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel>
+                        <TextBlock x:Name="CurrentPrText" Text="当前 PR：（未选择）" FontWeight="Bold" TextWrapping="Wrap" Margin="0,0,0,6"/>
                         <TextBlock Text="审查设置" FontWeight="Bold" FontSize="14" Margin="0,0,0,8"/>
                         <WrapPanel Margin="0,0,0,8">
                             <Button x:Name="SavePerPrButton" Content="保存为当前 PR" Height="28"
@@ -167,6 +201,106 @@
                         <ComboBox x:Name="EffortCombo" Height="30" Margin="0,2,0,8"
                                   SelectionChanged="EffortCombo_SelectionChanged"/>
 
+                        <TextBlock Text="Service Tier"/>
+                        <ComboBox x:Name="ServiceTierCombo" Height="30" Margin="0,2,0,8"
+                                  HorizontalAlignment="Stretch"
+                                  SelectionChanged="ServiceTierCombo_SelectionChanged">
+                            <ComboBoxItem Content="不指定（Fairies 默认 flex-2h）" Tag=""/>
+                            <ComboBoxItem Content="default（标准）" Tag="default"/>
+                            <ComboBoxItem Content="priority（最快，最贵）" Tag="priority"/>
+                            <ComboBoxItem Content="flex（便宜，慢）" Tag="flex"/>
+                            <ComboBoxItem Content="flex-2h（便宜，最长 2 小时）" Tag="flex-2h"/>
+                            <ComboBoxItem Content="background-2h（后台 2 小时）" Tag="background-2h"/>
+                            <ComboBoxItem Content="background-8h（后台 8 小时）" Tag="background-8h"/>
+                            <ComboBoxItem Content="auto（服务端决定）" Tag="auto"/>
+                        </ComboBox>
+
+                        <CheckBox x:Name="StreamCheck" Content="流式（推荐）"
+                                  IsChecked="True" Margin="0,0,0,8"/>
+
+
+                        <TextBlock Text="拆分粒度"/>
+                        <ComboBox x:Name="SplitGranularityCombo" Height="30" Margin="0,2,0,8"
+                                  HorizontalAlignment="Stretch" SelectedIndex="2">
+                            <ComboBoxItem Content="不拆分" Tag="off"/>
+                            <ComboBoxItem Content="预筛 + 主审" Tag="triage"/>
+                            <ComboBoxItem Content="预筛 + 主审 + 复核（推荐）" Tag="triage-vet"/>
+                        </ComboBox>
+
+                        <CheckBox x:Name="SegmentReviewCheck" Content="分段审查（按文件，保持完整质量）"
+                                  IsChecked="True" Margin="0,0,0,8"/>
+
+                        <TextBlock Text="每段目标字节（默认 120000）"/>
+                        <TextBox x:Name="SegmentBytesBox" Width="80" Height="28" Text="120000"
+                                 HorizontalAlignment="Left" Margin="0,2,0,8"
+                                 VerticalContentAlignment="Center"/>
+
+                        <TextBlock Text="每段文件数"/>
+                        <TextBox x:Name="SegmentFilesBox" Width="50" Height="28" Text="10"
+                                 HorizontalAlignment="Left" Margin="0,2,0,8"
+                                 VerticalContentAlignment="Center"/>
+
+                        <Expander Header="高级质量设置" IsExpanded="False" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="输出详细度"/>
+                                <ComboBox x:Name="VerbosityCombo" Height="30" Margin="0,2,0,8"
+                                          HorizontalAlignment="Stretch" SelectedIndex="2">
+                                    <ComboBoxItem Content="low" Tag="low"/>
+                                    <ComboBoxItem Content="medium" Tag="medium"/>
+                                    <ComboBoxItem Content="high" Tag="high"/>
+                                </ComboBox>
+
+                                <TextBlock Text="推理摘要"/>
+                                <ComboBox x:Name="ReasoningSummaryCombo" Height="30" Margin="0,2,0,8"
+                                          HorizontalAlignment="Stretch" SelectedIndex="2">
+                                    <ComboBoxItem Content="auto" Tag="auto"/>
+                                    <ComboBoxItem Content="concise" Tag="concise"/>
+                                    <ComboBoxItem Content="detailed" Tag="detailed"/>
+                                </ComboBox>
+
+                                <TextBlock Text="联网搜索"/>
+                                <ComboBox x:Name="WebSearchCombo" Height="30" Margin="0,2,0,8"
+                                          HorizontalAlignment="Stretch" SelectedIndex="0">
+                                    <ComboBoxItem Content="off" Tag="off"/>
+                                    <ComboBoxItem Content="live" Tag="live"/>
+                                    <ComboBoxItem Content="cached" Tag="cached"/>
+                                </ComboBox>
+
+                                <TextBlock Text="源文件数（只可调高）"/>
+                                <TextBox x:Name="MaxSourceFilesBox" Height="28" Text="50" Margin="0,2,0,6"
+                                         VerticalContentAlignment="Center"/>
+
+                                <TextBlock Text="单文件上限（只可调高）"/>
+                                <TextBox x:Name="MaxFileBytesBox" Height="28" Text="500000" Margin="0,2,0,6"
+                                         VerticalContentAlignment="Center"/>
+
+                                <TextBlock Text="头文件上限（只可调高）"/>
+                                <TextBox x:Name="MaxHeaderFileBytesBox" Height="28" Text="150000" Margin="0,2,0,6"
+                                         VerticalContentAlignment="Center"/>
+
+                                <TextBlock Text="输入总包（只可调高）"/>
+                                <TextBox x:Name="MaxBundleBytesBox" Height="28" Text="1000000" Margin="0,2,0,6"
+                                         VerticalContentAlignment="Center"/>
+
+                                <TextBlock Text="输出上限（只可调高）"/>
+                                <TextBox x:Name="MaxOutputTokensBox" Height="28" Text="40000" Margin="0,2,0,6"
+                                         VerticalContentAlignment="Center"/>
+
+                                <TextBlock Text="多模型合议"/>
+                                <TextBox x:Name="ExtraModelBox" Height="28" Margin="0,2,0,6"
+                                         PlaceholderText="空=不合议，如 openai:raccoon/sn-kimi-k3-1-pro@max"
+                                         VerticalContentAlignment="Center"/>
+
+                                <TextBlock Text="合议汇总"/>
+                                <TextBox x:Name="CombineModelBox" Height="28" Margin="0,2,0,6"
+                                         PlaceholderText="空=不设" VerticalContentAlignment="Center"/>
+
+                                <TextBlock Text="采样 top-p"/>
+                                <TextBox x:Name="TopPBox" Height="28" Margin="0,2,0,6"
+                                         PlaceholderText="空=不设" VerticalContentAlignment="Center"/>
+                            </StackPanel>
+                        </Expander>
+
                         <TextBlock Text="API Key（留空=使用进程环境变量）"/>
                         <Grid Margin="0,2,0,2">
                             <Grid.ColumnDefinitions>
@@ -209,7 +343,7 @@
                                     Margin="0,0,8,8" Click="ReviewButton_Click"/>
                             <Button x:Name="RetryReviewButton" Content="换模型重跑" Width="110" Height="30"
                                     IsEnabled="False" Margin="0,0,8,8" Click="RetryReviewButton_Click"/>
-                            <Button x:Name="CancelButton" Content="取消" Width="70" Height="30"
+                            <Button x:Name="CancelButton" Content="取消当前 PR" Width="70" Height="30"
                                     Margin="0,0,8,8" IsEnabled="False" Click="CancelButton_Click"/>
                             <Button x:Name="OpenOutputButton" Content="打开输出目录" Height="30"
                                     Padding="8,0" Margin="0,0,0,8" Click="OpenOutputButton_Click"/>
@@ -218,6 +352,18 @@
                         <TextBlock Text="输出目录：" FontSize="11" Foreground="#666666"/>
                         <TextBlock x:Name="OutputDirText" Text="（尚未生成）" FontSize="11"
                                    Foreground="#666666" TextWrapping="Wrap"/>
+
+                        <TextBlock Text="历史审查（本地）" FontSize="11" Foreground="#666666" Margin="0,8,0,0"/>
+                        <ComboBox x:Name="HistoryCombo" Height="28" Margin="0,2,0,4"
+                                  HorizontalAlignment="Stretch"
+                                  PlaceholderText="（该 PR 暂无历史审查）"
+                                  SelectionChanged="HistoryCombo_SelectionChanged">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Display}" FontSize="11"/>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
                     </StackPanel>
                 </ScrollViewer>
             </Border>
@@ -253,7 +399,7 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
-                    <TextBlock Grid.Row="0" Text="日志（stderr / 状态）" FontWeight="Bold" Margin="0,0,0,6"/>
+                    <TextBlock x:Name="LogTitleText" Grid.Row="0" Text="日志" FontWeight="Bold" Margin="0,0,0,6"/>
                     <TextBox x:Name="LogBox" Grid.Row="1" IsReadOnly="True" TextWrapping="NoWrap"
                              AcceptsReturn="True" ScrollViewer.VerticalScrollBarVisibility="Auto"
                              ScrollViewer.HorizontalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11"/>
@@ -263,7 +409,38 @@
 
         <!-- 状态栏 -->
         <Border Grid.Row="4" Margin="0,8,0,0" BorderBrush="#CCCCCC" BorderThickness="0,1,0,0" Padding="0,4,0,0">
-            <TextBlock x:Name="StatusText" Text="空闲" FontSize="12"/>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="ProgressPhaseText" Grid.Column="0" Text="空闲" FontSize="12"
+                           VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <StackPanel x:Name="StageStrip" Grid.Column="1" Orientation="Horizontal"
+                            VerticalAlignment="Center" Spacing="3">
+                    <Border x:Name="StageBorder0" Background="#EEEEEE" CornerRadius="9" Padding="7,2">
+                        <TextBlock x:Name="StageText0" Text="○ 准备" FontSize="11"/>
+                    </Border>
+                    <Border x:Name="StageBorder1" Background="#EEEEEE" CornerRadius="9" Padding="7,2">
+                        <TextBlock x:Name="StageText1" Text="○ 预筛" FontSize="11"/>
+                    </Border>
+                    <Border x:Name="StageBorder2" Background="#EEEEEE" CornerRadius="9" Padding="7,2">
+                        <TextBlock x:Name="StageText2" Text="○ 审查" FontSize="11"/>
+                    </Border>
+                    <Border x:Name="StageBorder3" Background="#EEEEEE" CornerRadius="9" Padding="7,2">
+                        <TextBlock x:Name="StageText3" Text="○ 综合" FontSize="11"/>
+                    </Border>
+                    <Border x:Name="StageBorder4" Background="#EEEEEE" CornerRadius="9" Padding="7,2">
+                        <TextBlock x:Name="StageText4" Text="○ 复核" FontSize="11"/>
+                    </Border>
+                    <Border x:Name="StageBorder5" Background="#EEEEEE" CornerRadius="9" Padding="7,2">
+                        <TextBlock x:Name="StageText5" Text="○ 完成" FontSize="11"/>
+                    </Border>
+                </StackPanel>
+                <TextBlock x:Name="StatusText" Grid.Column="2" Text="空闲" FontSize="12"
+                           VerticalAlignment="Center" Margin="8,0,0,0"/>
+            </Grid>
         </Border>
     </Grid>
 </Window>

@@ -39,6 +39,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -52,6 +53,8 @@ DEFAULT_AUTHOR = ""
 DEFAULT_REVIEWER = "local"
 PAGE_SIZE = 50
 HTTP_TIMEOUT = 30
+HTTP_RETRIES = 2
+HTTP_RETRY_DELAYS = (0.5, 1.0)
 
 
 # --------------------------------------------------------------------------- #
@@ -193,15 +196,24 @@ def _http_get(forge_url: str, forge_repo: str, path: str, *, as_json: bool,
     if token:
         headers["Authorization"] = f"token {token}"
     req = urllib.request.Request(url, headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read()
-    except urllib.error.HTTPError as exc:
-        raise SystemExit(f"Forgejo 请求失败（HTTP {exc.code} {exc.reason}）：{url}") from exc
-    except urllib.error.URLError as exc:
-        raise SystemExit(f"Forgejo 网络错误：{url}\n{exc.reason}") from exc
-    except TimeoutError as exc:
-        raise SystemExit(f"Forgejo 请求超时（{timeout}s）：{url}") from exc
+    last_exc: BaseException | None = None
+    for attempt in range(HTTP_RETRIES + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read()
+            break
+        except urllib.error.HTTPError as exc:
+            # 4xx/5xx 是服务端明确应答，重试无意义。
+            raise SystemExit(f"Forgejo 请求失败（HTTP {exc.code} {exc.reason}）：{url}") from exc
+        except urllib.error.URLError as exc:
+            last_exc = exc
+            failure = f"Forgejo 网络错误：{url}\n{exc.reason}"
+        except TimeoutError as exc:
+            last_exc = exc
+            failure = f"Forgejo 请求超时（{timeout}s）：{url}"
+        if attempt >= HTTP_RETRIES:
+            raise SystemExit(failure) from last_exc
+        time.sleep(HTTP_RETRY_DELAYS[attempt])
 
     text = raw.decode("utf-8", errors="replace")
     if not as_json:
@@ -528,12 +540,13 @@ def _pr_detail_fields(forge_url: str, forge_repo: str, number, timeout: int) -> 
         "additions": d.get("additions"),
         "deletions": d.get("deletions"),
         "changed_files": d.get("changed_files"),
+        "draft": bool(d.get("draft")),
         "user": {"login": (d.get("user") or {}).get("login")},
     }
 
 
 def list_author_prs(forge_url: str, forge_repo: str, author: str, state: str,
-                    timeout: int = HTTP_TIMEOUT, max_workers: int = 8) -> list:
+                    timeout: int = HTTP_TIMEOUT, max_workers: int = 4) -> list:
     """列出某作者的全部 PR。
 
     ``/pulls?state=...`` 没有服务端作者过滤（本仓 5333 个 PR、107 页，全量太慢）；
@@ -582,6 +595,7 @@ def list_author_prs(forge_url: str, forge_repo: str, author: str, state: str,
             "additions": fields.get("additions"),
             "deletions": fields.get("deletions"),
             "changed_files": fields.get("changed_files"),
+            "draft": bool(fields.get("draft")),
             "user": {"login": user.get("login")},
             "author": user.get("login"),
         })

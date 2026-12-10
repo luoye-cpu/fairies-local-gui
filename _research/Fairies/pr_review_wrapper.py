@@ -410,6 +410,11 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     p.add_argument(
+        "--openai-stream",
+        action="store_true",
+        help="Use streaming responses for the OpenAI reviewer (default: non-streaming).",
+    )
+    p.add_argument(
         "--triage-service-tier",
         choices=SERVICE_TIERS,
         default=None,

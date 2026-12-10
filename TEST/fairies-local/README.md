@@ -1,6 +1,6 @@
 # Fairies 本地预审工具（Windows）
 
-> 版本：0.1.7
+> 版本：0.1.8
 
 - 仓库路径支持启动时自动检测：环境变量 `FAIRIES_FFMPEG_REPO` / `FFMPEG_REPO`、当前目录/工作区、用户目录常见位置、各盘符下的 `ffmpeg*` 目录；也可点「自动检测」或「浏览…」。检测条件是含 `.git` 和 `libavcodec` 的本地 FFmpeg clone。
 
@@ -222,6 +222,39 @@ GUI 会在关闭窗口及关键操作（切换 API 类型、应用 Key、选择�
 - 「清除 PR 配置」恢复全局默认。
 - 批量审查时每个 PR 使用自己的配置；未配置的 PR 使用全局默认。
 - PR 配置保存在 settings.json 的 `PrSettings` 字典中；API Key 仍按 DPAPI 密文保存。
+
+## 审查阶段状态与 PR 详情
+
+### 审查阶段状态
+
+审查期间，PR 列表的「审查状态」列按后端 `workset` 文件实时显示阶段，而不是只有「审查中 / 完成」两个值。
+
+| 阶段 | 显示 | 说明 |
+|---|---|---|
+| Idle | 空闲 | 尚未开始 |
+| Queued | 已排队 | 等待调度 |
+| Preparing | 准备中 | 正在生成 request |
+| Triaging | 预筛 | 后台分诊中 |
+| Reviewing | 审查中 | 正在执行审查，附带进度 `x/y` |
+| Combining | 综合 | 合并多路结果 |
+| Vetting | 复核 | 人工复核中 |
+| Done | 完成 | 审查结束 |
+| Failed | 失败 | 审查失败 |
+| Cancelled | 已取消 | 用户取消 |
+
+- 阶段来源：`WorksetWatcher` 每 500ms 读取 `workset.json`；文件缺失、损坏或不可解析时保留上次阶段，不回落为 Idle。
+- 阶段映射：`triage` → 预筛、`review` → 审查中、`combine` → 综合、`vet` → 复核，其余归入准备中。
+- 进度明细：`reviewer_progress` 输出 `(已完成 + 运行中) / 总数`，显示为「审查中 (2/3)」。
+- 状态列以 `ReviewStateBrushConverter` 按阶段着色，随语言切换中英文文案。
+
+### 双击查看 PR 详情
+
+- 在 PR 列表双击任意行，打开独立 `PrDetailWindow`，展示标题、编号、作者、base/head、变更文件数、标签与正文。
+- 详情窗口左侧为文件树（按目录分组），右侧上方为只读正文，下方为所选文件的 unified diff。
+- 单击文件树切换 `DiffViewer` 显示对应文件的 diff；`Ctrl+C` 复制当前文件路径。
+- 详情数据优先读取本地缓存的 `request.json`；未命中时按需生成，不调用模型。
+- 双击未审查的 PR 仅生成 request，不触发 LLM 调用。
+
 ## 发布与许可证
 
 - GUI 自身（`gui-avalonia/` 与旧版 `gui/`）按 **MIT** 发布；**Unofficial GUI, not affiliated with
