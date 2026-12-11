@@ -146,7 +146,7 @@ public partial class MainWindow : Window
     /// <summary>按当前语言刷新主界面静态文案（不触碰绑定表达式）。</summary>
     private void ApplyLanguage()
     {
-        Title = Loc.T("Fairies 本地预审（Avalonia） v0.1.8");
+        Title = Loc.T("Fairies 本地预审（Avalonia） v0.1.9");
 
         foreach (var visual in this.GetVisualDescendants())
         {
@@ -369,6 +369,7 @@ public partial class MainWindow : Window
 
             ApplyServiceTierToUi(s.ServiceTier);
             ApplySplitGranularityToUi(s.SplitGranularity);
+            ForceReviewCheck.IsChecked = s.ForceReview;
             ApplySegmentToUi(s.SegmentReview, s.SegmentFiles, s.SegmentBytes);
             ApplyQualityToUi(s.Verbosity, s.ReasoningSummary, s.WebSearch,
                 s.MaxSourceFiles, s.MaxFileBytes, s.MaxHeaderFileBytes,
@@ -505,6 +506,7 @@ public partial class MainWindow : Window
             ApplyModelEffortOptions(ModelBox.SelectedItem as ModelInfo, _globalDefaults.Effort);
             ApplyServiceTierToUi(_globalDefaults.ServiceTier);
             ApplySplitGranularityToUi(_globalDefaults.SplitGranularity);
+            ForceReviewCheck.IsChecked = _globalDefaults.ForceReview;
             ApplySegmentToUi(_globalDefaults.SegmentReview, _globalDefaults.SegmentFiles,
                 _globalDefaults.SegmentBytes);
             ApplyQualityToUi(_globalDefaults.Verbosity, _globalDefaults.ReasoningSummary, _globalDefaults.WebSearch,
@@ -538,6 +540,7 @@ public partial class MainWindow : Window
             ApplyModelEffortOptions(ModelBox.SelectedItem as ModelInfo, profile.Effort);
             ApplyServiceTierToUi(profile.ServiceTier ?? _globalDefaults?.ServiceTier);
             ApplySplitGranularityToUi(profile.SplitGranularity ?? _globalDefaults?.SplitGranularity);
+            ForceReviewCheck.IsChecked = profile.ForceReview ?? _globalDefaults?.ForceReview ?? true;
             ApplySegmentToUi(
                 profile.SegmentReview ?? _globalDefaults?.SegmentReview ?? true,
                 profile.SegmentFiles ?? _globalDefaults?.SegmentFiles ?? 10,
@@ -787,6 +790,7 @@ public partial class MainWindow : Window
             DryRun = DryRunCheck.IsChecked == true,
             ServiceTier = GetSelectedServiceTierTag(),
             SplitGranularity = GetSelectedSplitGranularityTag(),
+            ForceReview = ForceReviewCheck.IsChecked == true,
             SegmentReview = SegmentReviewCheck.IsChecked == true,
             SegmentBytes = ReadSegmentBytes(),
             SegmentFiles = ReadSegmentFiles(),
@@ -828,6 +832,7 @@ public partial class MainWindow : Window
         _globalDefaults.DryRun = DryRunCheck.IsChecked == true;
         _globalDefaults.ServiceTier = GetSelectedServiceTierTag();
         _globalDefaults.SplitGranularity = GetSelectedSplitGranularityTag();
+        _globalDefaults.ForceReview = ForceReviewCheck.IsChecked == true;
         _globalDefaults.SegmentReview = SegmentReviewCheck.IsChecked == true;
         _globalDefaults.SegmentBytes = ReadSegmentBytes();
         _globalDefaults.SegmentFiles = ReadSegmentFiles();
@@ -1483,6 +1488,7 @@ public partial class MainWindow : Window
                     options.Stream,
 
                     options.SplitGranularity,
+                    options.ForceReview,
                     options.Verbosity,
                     options.ReasoningSummary,
                     options.WebSearch,
@@ -1830,6 +1836,7 @@ public partial class MainWindow : Window
                 context.Options.ServiceTier,
                 context.Options.Stream,
                 context.Options.SplitGranularity,
+                context.Options.ForceReview,
                 context.Options.Verbosity,
                 context.Options.ReasoningSummary,
                 context.Options.WebSearch,
@@ -2558,6 +2565,7 @@ public partial class MainWindow : Window
             ServiceTier = GetSelectedServiceTierForBackend(),
             Stream = StreamCheck.IsChecked == true,
             SplitGranularity = GetSelectedSplitGranularityTag(),
+            ForceReview = ForceReviewCheck.IsChecked == true,
             SegmentReview = SegmentReviewCheck.IsChecked == true,
             SegmentBytes = ReadSegmentBytes(),
             SegmentFiles = ReadSegmentFiles(),
@@ -3100,6 +3108,7 @@ public sealed class ReviewRunOptions
     public int SegmentBytes { get; init; } = 120_000;
     public int SegmentFiles { get; init; } = 10;
     public string SplitGranularity { get; init; } = "triage-vet";
+    public bool ForceReview { get; init; } = true;
     public bool Stream { get; init; }
     public string? ProjectFactsFile { get; init; }
     public bool DryRun { get; init; }

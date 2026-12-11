@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="FairiesLocalGui.Avalonia.MainWindow"
         xmlns:local="clr-namespace:FairiesLocalGui.Avalonia"
-        Title="Fairies 本地预审（Avalonia） v0.1.8"
+        Title="Fairies 本地预审（Avalonia） v0.1.9"
         Width="1280" Height="860"
         WindowStartupLocation="CenterScreen"
         Opened="Window_Opened" Closing="Window_Closing">
@@ -226,6 +226,9 @@
                             <ComboBoxItem Content="预筛 + 主审" Tag="triage"/>
                             <ComboBoxItem Content="预筛 + 主审 + 复核（推荐）" Tag="triage-vet"/>
                         </ComboBox>
+
+                        <CheckBox x:Name="ForceReviewCheck" Content="强制主审（跳过 triage）"
+                                  IsChecked="True" Margin="0,0,0,8"/>
 
                         <CheckBox x:Name="SegmentReviewCheck" Content="分段审查（按文件，保持完整质量）"
                                   IsChecked="True" Margin="0,0,0,8"/>

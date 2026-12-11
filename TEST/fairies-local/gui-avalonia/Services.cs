@@ -160,6 +160,7 @@ public sealed class BackendService
         string? serviceTier,
         bool stream,
         string splitGranularity,
+        bool forceReview,
         string verbosity,
         string reasoningSummary,
         string webSearch,
@@ -252,7 +253,7 @@ public sealed class BackendService
         // --model 原样透传，不改写其 effort 后缀；拆分参数沿用同一 baseSpec 与 effort。
         psi.ArgumentList.Add("--model");
         psi.ArgumentList.Add(model);
-        AppendSplitModels(psi, model, splitGranularity);
+        AppendSplitModels(model, splitGranularity, forceReview, psi);
 
         foreach (var kv in extraEnv)
         {
@@ -407,8 +408,11 @@ public sealed class BackendService
         return response?.Models ?? new List<ModelInfo>();
     }
 
-    /// <summary>按拆分粒度追加 --triage-model / --vet-model，复用 --model 的 baseSpec 与 effort。</summary>
-    private static void AppendSplitModels(ProcessStartInfo psi, string model, string splitGranularity)
+    /// <summary>
+    /// 按拆分粒度追加 --triage-model / --vet-model，复用 --model 的 baseSpec 与 effort。
+    /// forceReview 为 true 时强制跳过 triage：不传 --triage-model，但 --vet-model 仍按粒度保留。
+    /// </summary>
+    private static void AppendSplitModels(string model, string splitGranularity, bool forceReview, ProcessStartInfo psi)
     {
         var at = model.IndexOf('@');
         var baseSpec = at >= 0 ? model.Substring(0, at) : model;
@@ -420,13 +424,21 @@ public sealed class BackendService
             case "off":
                 break;
             case "triage":
-                psi.ArgumentList.Add("--triage-model");
-                psi.ArgumentList.Add(splitModel);
+                if (!forceReview)
+                {
+                    psi.ArgumentList.Add("--triage-model");
+                    psi.ArgumentList.Add(splitModel);
+                }
+
                 break;
             default:
                 // triage-vet 及未知值统一按 triage-vet 处理。
-                psi.ArgumentList.Add("--triage-model");
-                psi.ArgumentList.Add(splitModel);
+                if (!forceReview)
+                {
+                    psi.ArgumentList.Add("--triage-model");
+                    psi.ArgumentList.Add(splitModel);
+                }
+
                 psi.ArgumentList.Add("--vet-model");
                 psi.ArgumentList.Add(splitModel);
                 break;

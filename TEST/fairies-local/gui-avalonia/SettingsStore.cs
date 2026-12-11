@@ -24,6 +24,9 @@ public sealed class UserSettings
     /// <summary>拆分粒度：off（不拆分）/ triage（预筛 + 主审）/ triage-vet（预筛 + 主审 + 复核）。</summary>
     public string SplitGranularity { get; set; } = "triage-vet";
 
+    /// <summary>强制主审（跳过 triage）：为 true 时不传 --triage-model，直接进入主审。</summary>
+    public bool ForceReview { get; set; } = true;
+
     /// <summary>是否启用分段审查（按文件拆分 patch，保持完整质量参数）。</summary>
     public bool SegmentReview { get; set; } = true;
 
@@ -92,6 +95,9 @@ public sealed class PrReviewSettings
 
     /// <summary>拆分粒度；null 表示继承全局设置。</summary>
     public string? SplitGranularity { get; set; }
+
+    /// <summary>强制主审（跳过 triage）；null 表示继承全局设置。</summary>
+    public bool? ForceReview { get; set; }
 
     /// <summary>是否启用分段审查；null 表示继承全局设置。</summary>
     public bool? SegmentReview { get; set; }

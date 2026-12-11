@@ -1,6 +1,6 @@
 # Fairies Local GUI (unofficial)
 
-**Version: 0.1.8**
+**Version: 0.1.9**
 
 **Unofficial** local PR pre-review GUI for [Fairies](https://code.ffmpeg.org/michaelni/Fairies). Not affiliated with or endorsed by michaelni, Fairies, or FFmpeg.
 
@@ -34,6 +34,7 @@ Unofficial; not affiliated with or endorsed by Michael Niedermayer, Fairies, or 
 - Segmented review: split by target bytes (default 120000; small PRs stay in one segment), per-segment file cap, automatic bisection of failed multi-file segments.
 - Partial failures are reported as `partial` (or `reply_no_verdict` when all segments fail), never as a normal verdict.
 - Streaming responses by default; automatically non-streaming for `flex` / `background` service tiers; truncated streamed JSON is rejected instead of being used.
+- Force main review (skip triage): on by default, so triage no longer returns `skip` for PRs whose head is unchanged.
 - API type selection: `OpenAI` / `Responses` / `Anthropic` / `Gemini` / `System One`.
 - API address and API key are manual inputs; no provider or model presets are bundled.
 - Model list and capabilities are fetched from the selected API's `GET /models` endpoint. Missing capability fields show `未知` rather than being guessed.
@@ -51,7 +52,7 @@ Unofficial; not affiliated with or endorsed by Michael Niedermayer, Fairies, or 
 
 ### Release package
 
-Extract `FairiesLocalGui-v0.1.8-x64.7z`, then run:
+Extract `FairiesLocalGui-v0.1.9-x64.7z`, then run:
 
 ```text
 TEST\fairies-local\gui-avalonia\bin\Release\net11.0\win-x64\FairiesLocalGui.Avalonia.exe
