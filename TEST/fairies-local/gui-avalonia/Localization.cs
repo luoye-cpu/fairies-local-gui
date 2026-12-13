@@ -17,7 +17,7 @@ public static class Loc
 
     private static readonly Dictionary<string, string> ZhToEn = new(StringComparer.Ordinal)
     {
-        ["Fairies 本地预审（Avalonia） v0.1.9"] = "Fairies Local Review (Avalonia) v0.1.9",
+        ["Fairies 本地预审（Avalonia） v0.1.10"] = "Fairies Local Review (Avalonia) v0.1.10",
         ["仓库路径："] = "Repository path:",
         ["自动检测或选择本地 FFmpeg clone 路径"] = "Auto-detect or select a local FFmpeg clone",
         ["自动检测"] = "Auto-detect",
@@ -39,6 +39,7 @@ public static class Loc
         ["Model（下拉，来自 API）"] = "Model (dropdown, from API)",
         ["先刷新模型列表再选择"] = "Refresh models first, then select",
         ["Effort"] = "Effort",
+        ["自动推导："] = "Auto: ",
         ["Service Tier"] = "Service Tier",
         ["不指定（Fairies 默认 flex-2h）"] = "Unspecified (Fairies default flex-2h)",
         ["default（标准）"] = "default (standard)",

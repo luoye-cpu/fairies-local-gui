@@ -140,9 +140,10 @@ CR_PROMPT_WORKAROUND_LANGUAGE = """- clear language should be used to separate w
 """
 
 CR_PROMPT_CLAIM_VERIFICATION = """- Do not report a bug based only on a quick mental calculation.
-- When arithmetic, bounds, integer behavior, bit operations, indexing, or similar details are material to a claim, verify them with inspected code, specifications, or the python tool as appropriate.
+- When arithmetic, bounds, integer behavior, bit operations, indexing, or similar details are material to a claim, verify them with inspected code or specifications as appropriate.
 - Do not present stylistic preferences or unsupported speculation as issues. A design, maintainability or performance point is not a stylistic preference once its cost or benefit is argued from the code.
 - Do not state non-local assumptions as fact. Claims about earlier validation, reachability, helper guarantees, or project-wide invariants must be verified from inspected code or tools. Otherwise state them explicitly as unverified and conditional, and do not present them as blocking facts.
+- If this request has no shell or command tool, do not emit tool-call payloads such as {"cmd": ...}; answer with the single JSON object the requested schema describes.
 """
 
 R_PROMPT_REVIEW_DISCIPLINE = """- review / check each commit.
@@ -1152,7 +1153,7 @@ If you review a commit touching profiles and pixel formats in APV, inspect the R
 #- include all verified issues in the message, even moderate and minor, and also include any material conditional concerns.
 #- For each conditional concern that you include, explicitly state the unverified assumption it depends on. Do not present it as confirmed or blocking by itself.
 #- Do not report a bug based only on a quick mental calculation.
-#- When arithmetic, bounds, integer behavior, bit operations, indexing, or similar details are material to a claim, verify them with inspected code, specifications, or the python tool as appropriate.
+#- When arithmetic, bounds, integer behavior, bit operations, indexing, or similar details are material to a claim, verify them with inspected code or specifications as appropriate.
 #- Do not present stylistic preferences or unsupported speculation as issues.
 #- Do not state non-local assumptions as fact. Claims about earlier validation, reachability, helper guarantees, or project-wide invariants must be verified from inspected code or tools. Otherwise state them explicitly as unverified and conditional, and do not present them as blocking facts.
 #- Provide enough details so the author can understand the problems and improve the PR, and so the decision maker can confirm the issues you describe and understands their impact.

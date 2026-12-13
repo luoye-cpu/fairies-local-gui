@@ -36,29 +36,6 @@ public sealed class UserSettings
     /// <summary>每段最多包含的文件数（保险上限）。</summary>
     public int SegmentFiles { get; set; } = 10;
 
-    /// <summary>源文件数上限；只可调高，低于 Fairies 默认时由后端钳制到默认值。</summary>
-    public int MaxSourceFiles { get; set; } = 50;
-
-    /// <summary>单文件字节上限；只可调高，低于默认时钳制到默认值。</summary>
-    public int MaxFileBytes { get; set; } = 500_000;
-
-    /// <summary>头文件字节上限；只可调高，低于默认时钳制到默认值。</summary>
-    public int MaxHeaderFileBytes { get; set; } = 150_000;
-
-    /// <summary>输入总包字节上限；只可调高，低于默认时钳制到默认值。</summary>
-    public int MaxBundleBytes { get; set; } = 1_000_000;
-
-    /// <summary>输出 token 上限；只可调高，低于默认时钳制到默认值。</summary>
-    public int MaxOutputTokens { get; set; } = 40_000;
-
-    /// <summary>输出详细度：low / medium / high。</summary>
-    public string Verbosity { get; set; } = "high";
-
-    /// <summary>推理摘要：auto / concise / detailed。</summary>
-    public string ReasoningSummary { get; set; } = "detailed";
-
-    /// <summary>联网搜索：off / live / cached。</summary>
-    public string WebSearch { get; set; } = "off";
 
     /// <summary>多模型合议的额外模型 spec；null/空表示关闭合议。</summary>
     public string? ExtraModel { get; set; }
@@ -66,8 +43,6 @@ public sealed class UserSettings
     /// <summary>合议汇总模型 spec；null/空表示不设。</summary>
     public string? CombineModel { get; set; }
 
-    /// <summary>采样 top-p；null 表示不设。</summary>
-    public double? TopP { get; set; }
 
     /// <summary>界面语言；"en" 为默认（英文），"zh" 为中文。</summary>
     public string? Language { get; set; } = "en";
@@ -108,18 +83,10 @@ public sealed class PrReviewSettings
     /// <summary>每段最多包含的文件数；null 表示继承全局设置。</summary>
     public int? SegmentFiles { get; set; }
 
-    // 质量参数：null 表示继承全局设置。
-    public int? MaxSourceFiles { get; set; }
-    public int? MaxFileBytes { get; set; }
-    public int? MaxHeaderFileBytes { get; set; }
-    public int? MaxBundleBytes { get; set; }
-    public int? MaxOutputTokens { get; set; }
-    public string? Verbosity { get; set; }
-    public string? ReasoningSummary { get; set; }
-    public string? WebSearch { get; set; }
+    // 质量参数改由模型能力自动推导，不再持久化（保留 ExtraModel/CombineModel 模型选择）。
+
     public string? ExtraModel { get; set; }
     public string? CombineModel { get; set; }
-    public double? TopP { get; set; }
 
     public string? ProjectFactsFile { get; set; }
     public bool DryRun { get; set; } = true;

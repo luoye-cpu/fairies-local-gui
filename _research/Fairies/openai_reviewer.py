@@ -374,47 +374,57 @@ class TierFallbacks:
             {tier_kwarg: kwargs.get(tier_kwarg) for tier_kwarg in TIER_KWARGS})
 
 
-def _create_streaming_response(client: OpenAI, kwargs: ResponseKwargs) -> object:
-    """Run one ``responses.stream`` call and return its final response.
+def _create_streaming_response(client: OpenAI, kwargs: ResponseKwargs, *,
+                               attempts: int = 3) -> object:
+    """Run ``responses.stream`` and return its final response.
 
     Events are consumed to keep the stream alive, to let
     ``abort_if_cancelled`` take effect inside the event loop, and to
     accumulate ``response.output_text.delta`` text. A stream that ends
-    without ``response.completed`` then still yields the text the model
-    already produced, instead of discarding a fully-answered run; other
-    stream failures propagate unchanged so the existing outer handling
-    decides whether to retry.
+    without ``response.completed`` is retried a few times (models and
+    gateways have transient hiccups); if the accumulated text already
+    forms a complete JSON document it is used directly. Other stream
+    failures propagate unchanged so the existing outer handling decides
+    whether to retry.
     """
-    text_parts: list[str] = []
-    try:
-        with client.responses.stream(**kwargs) as resp_stream:
-            for event in resp_stream:
-                abort_if_cancelled()
-                if getattr(event, "type", "") == "response.output_text.delta":
-                    delta = getattr(event, "delta", None)
-                    if isinstance(delta, str):
-                        text_parts.append(delta)
-            return resp_stream.get_final_response()
-    except RuntimeError as exc:
-        if "response.completed" not in str(exc):
-            raise
-        text = "".join(text_parts)
-        if not text.strip():
-            raise
-        # A cut-off stream often yields a half-written JSON document; only
-        # treat it as a usable result when it parses completely. Otherwise
-        # keep the failure so callers retry or report the segment as failed.
+    last_error: RuntimeError | None = None
+    for attempt in range(1, attempts + 1):
+        text_parts: list[str] = []
         try:
-            json.loads(text)
-        except (ValueError, TypeError) as exc:
-            raise RuntimeError(
-                "stream ended without response.completed and the accumulated output is incomplete"
-            ) from exc
-        logger.warning("stream ended without response.completed; using %d accumulated chars",
-                       len(text))
-        # ``status`` keeps the downstream response inspection (failed-status
-        # and error checks in the callers) working on this synthesized object.
-        return SimpleNamespace(output_text=text, output=[], status="completed")
+            with client.responses.stream(**kwargs) as resp_stream:
+                for event in resp_stream:
+                    abort_if_cancelled()
+                    if getattr(event, "type", "") == "response.output_text.delta":
+                        delta = getattr(event, "delta", None)
+                        if isinstance(delta, str):
+                            text_parts.append(delta)
+                return resp_stream.get_final_response()
+        except RuntimeError as exc:
+            if "response.completed" not in str(exc):
+                raise
+            text = "".join(text_parts)
+            if text.strip():
+                # A cut-off stream often yields a half-written JSON document;
+                # only treat it as a usable result when it parses completely.
+                try:
+                    json.loads(text)
+                except (ValueError, TypeError):
+                    pass
+                else:
+                    logger.warning(
+                        "stream ended without response.completed; using %d accumulated chars",
+                        len(text))
+                    return SimpleNamespace(output_text=text, output=[], status="completed")
+            last_error = exc
+            if attempt < attempts:
+                logger.warning(
+                    "stream ended without response.completed (attempt %d/%d); retrying",
+                    attempt, attempts)
+                time.sleep(1.0)
+
+    if last_error is not None:
+        raise last_error
+    raise RuntimeError("stream ended without response.completed")
 
 
 def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
@@ -434,7 +444,17 @@ def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
     """
     if (stream and not kwargs.get("background")
             and kwargs.get("service_tier") not in STREAM_UNSUPPORTED_TIERS):
-        return _create_streaming_response(client, kwargs)
+        try:
+            return _create_streaming_response(client, kwargs)
+        except RuntimeError as exc:
+            if "response.completed" not in str(exc):
+                raise
+            # Some providers cap streaming responses well below the time a
+            # full review needs. Retrying the same stream just repeats the
+            # cutoff, so fall through to the non-streaming path instead.
+            logger.warning(
+                "%s: streaming ended without response.completed; "
+                "falling back to non-streaming", what)
     fallbacks = fallbacks or TierFallbacks()
     flex_refusals = 0
     busy_refusals = 0
@@ -1194,6 +1214,10 @@ class OpenAIReviewer(Reviewer):
                 "discarding run, exiting %d so caller retries",
                 self.role.name, type(exc).__name__, str(exc).replace("\n", " "),
                 EXIT_BAD_MODEL_OUTPUT,
+            )
+            logger.error(
+                "%s raw model output (%d chars): %.2000s",
+                self.role.name, len(raw_text), raw_text.replace("\n", " "),
             )
             raise BadModelOutput() from exc
 

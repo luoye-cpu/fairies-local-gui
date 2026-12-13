@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -26,20 +27,6 @@ public partial class MainWindow : Window
 {
     private const string ForgeRepo = "FFmpeg/FFmpeg";
     private const string EffortDefault = "默认（不追加）";
-
-    // Fairies 默认下限：质量参数只能调到默认及以上，禁止降质量。
-    private static class QualityDefaults
-    {
-        public const int MaxSourceFiles = 50;
-        public const int MaxFileBytes = 500_000;
-        public const int MaxHeaderFileBytes = 150_000;
-        public const int MaxBundleBytes = 1_000_000;
-        public const int MaxOutputTokens = 40_000;
-    }
-
-    private static readonly string[] VerbosityOptions = { "low", "medium", "high" };
-    private static readonly string[] ReasoningSummaryOptions = { "auto", "concise", "detailed" };
-    private static readonly string[] WebSearchOptions = { "off", "live", "cached" };
 
 
     private readonly Dictionary<string, string> _apiKeys = new(StringComparer.Ordinal);
@@ -74,9 +61,10 @@ public partial class MainWindow : Window
 
     private async void Window_Opened(object? sender, EventArgs e)
     {
-        EffortCombo.ItemsSource = new[] { EffortDefault, "low", "medium", "high", "xhigh" };
+        // 档位保持可选；默认取最高档 max，禁止降低模型能力。
+        EffortCombo.ItemsSource = new[] { "low", "medium", "high", "xhigh", "max" };
         EffortCombo.SelectedIndex = 4;
-        StateCombo.ItemsSource = new[] { "open", "all", "closed" };
+        StateCombo.ItemsSource = new[] { "open", "WIP", "all", "closed" };
         StateCombo.SelectedIndex = 0;
         LanguageCombo.ItemsSource = new[] { "中文", "English" };
 
@@ -146,7 +134,7 @@ public partial class MainWindow : Window
     /// <summary>按当前语言刷新主界面静态文案（不触碰绑定表达式）。</summary>
     private void ApplyLanguage()
     {
-        Title = Loc.T("Fairies 本地预审（Avalonia） v0.1.9");
+        Title = Loc.T("Fairies 本地预审（Avalonia） v0.1.10");
 
         foreach (var visual in this.GetVisualDescendants())
         {
@@ -197,6 +185,7 @@ public partial class MainWindow : Window
 
         RefreshEffortItems();
         UpdateApiKindUi();
+        UpdateQualityAutoText();
     }
 
     private static bool IsInsideDataGrid(Visual visual)
@@ -371,10 +360,9 @@ public partial class MainWindow : Window
             ApplySplitGranularityToUi(s.SplitGranularity);
             ForceReviewCheck.IsChecked = s.ForceReview;
             ApplySegmentToUi(s.SegmentReview, s.SegmentFiles, s.SegmentBytes);
-            ApplyQualityToUi(s.Verbosity, s.ReasoningSummary, s.WebSearch,
-                s.MaxSourceFiles, s.MaxFileBytes, s.MaxHeaderFileBytes,
-                s.MaxBundleBytes, s.MaxOutputTokens,
-                s.ExtraModel, s.CombineModel, s.TopP);
+            ExtraModelBox.Text = s.ExtraModel ?? string.Empty;
+            CombineModelBox.Text = s.CombineModel ?? string.Empty;
+            UpdateQualityAutoText();
 
             if (!string.IsNullOrWhiteSpace(s.ProjectFactsFile)) ProjectFactsBox.Text = s.ProjectFactsFile;
             DryRunCheck.IsChecked = s.DryRun;
@@ -509,10 +497,9 @@ public partial class MainWindow : Window
             ForceReviewCheck.IsChecked = _globalDefaults.ForceReview;
             ApplySegmentToUi(_globalDefaults.SegmentReview, _globalDefaults.SegmentFiles,
                 _globalDefaults.SegmentBytes);
-            ApplyQualityToUi(_globalDefaults.Verbosity, _globalDefaults.ReasoningSummary, _globalDefaults.WebSearch,
-                _globalDefaults.MaxSourceFiles, _globalDefaults.MaxFileBytes, _globalDefaults.MaxHeaderFileBytes,
-                _globalDefaults.MaxBundleBytes, _globalDefaults.MaxOutputTokens,
-                _globalDefaults.ExtraModel, _globalDefaults.CombineModel, _globalDefaults.TopP);
+            ExtraModelBox.Text = _globalDefaults.ExtraModel ?? string.Empty;
+            CombineModelBox.Text = _globalDefaults.CombineModel ?? string.Empty;
+            UpdateQualityAutoText();
             ProjectFactsBox.Text = _globalDefaults.ProjectFactsFile ?? "";
         DryRunCheck.IsChecked = _globalDefaults.DryRun;
         ApplySavedKey(_globalDefaults.ApiKeyProtected);
@@ -545,18 +532,9 @@ public partial class MainWindow : Window
                 profile.SegmentReview ?? _globalDefaults?.SegmentReview ?? true,
                 profile.SegmentFiles ?? _globalDefaults?.SegmentFiles ?? 10,
                 profile.SegmentBytes ?? _globalDefaults?.SegmentBytes ?? 120_000);
-            ApplyQualityToUi(
-                profile.Verbosity ?? _globalDefaults?.Verbosity,
-                profile.ReasoningSummary ?? _globalDefaults?.ReasoningSummary,
-                profile.WebSearch ?? _globalDefaults?.WebSearch,
-                profile.MaxSourceFiles ?? _globalDefaults?.MaxSourceFiles,
-                profile.MaxFileBytes ?? _globalDefaults?.MaxFileBytes,
-                profile.MaxHeaderFileBytes ?? _globalDefaults?.MaxHeaderFileBytes,
-                profile.MaxBundleBytes ?? _globalDefaults?.MaxBundleBytes,
-                profile.MaxOutputTokens ?? _globalDefaults?.MaxOutputTokens,
-                profile.ExtraModel ?? _globalDefaults?.ExtraModel,
-                profile.CombineModel ?? _globalDefaults?.CombineModel,
-                profile.TopP ?? _globalDefaults?.TopP);
+            ExtraModelBox.Text = (profile.ExtraModel ?? _globalDefaults?.ExtraModel) ?? string.Empty;
+            CombineModelBox.Text = (profile.CombineModel ?? _globalDefaults?.CombineModel) ?? string.Empty;
+            UpdateQualityAutoText();
             ProjectFactsBox.Text = profile.ProjectFactsFile ?? "";
             DryRunCheck.IsChecked = profile.DryRun;
             ApplySavedKey(profile.ApiKeyProtected);
@@ -598,21 +576,22 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 默认（不追加）视为未指定：思考深度默认取最高档 xhigh。
+        var items = efforts.ToList();
+        // 默认（不追加）或未指定：思考深度默认取模型最高档，禁止降低模型能力。
         if (string.IsNullOrWhiteSpace(savedEffort) || savedEffort == "默认（不追加）")
         {
-            EffortCombo.SelectedIndex = 4;
+            EffortCombo.SelectedIndex = items.Count - 1;
             return;
         }
 
         var normalized = savedEffort == "默认（不追加）" ? Loc.T("默认（不追加）") : savedEffort;
-        if (efforts.Contains(normalized))
+        if (items.Contains(normalized))
         {
             EffortCombo.SelectedItem = normalized;
         }
         else
         {
-            EffortCombo.SelectedIndex = 4;
+            EffortCombo.SelectedIndex = items.Count - 1;
         }
     }
 
@@ -627,6 +606,18 @@ public partial class MainWindow : Window
     {
         var tag = GetSelectedServiceTierTag();
         return string.IsNullOrEmpty(tag) ? null : tag;
+    }
+
+    /// <summary>Effort 下拉当前值；「默认（不追加）」视为未指定（返回 null，不传 @ 后缀）。</summary>
+    private string? GetSelectedEffortForBackend()
+    {
+        var value = EffortCombo.SelectedItem as string;
+        if (string.IsNullOrEmpty(value) || value == EffortDefault || value == Loc.T(EffortDefault))
+        {
+            return null;
+        }
+
+        return value;
     }
 
     /// <summary>按保存的 tier 选中下拉项；未设置或找不到时回退到 default，绝不静默落到 flex-2h。</summary>
@@ -710,11 +701,11 @@ public partial class MainWindow : Window
         }
     }
 
-    private static readonly string[] EffortOrder = { "minimal", "low", "medium", "high", "xhigh", "max" };
+    private static readonly string[] EffortOrder = { "none", "off", "minimal", "low", "medium", "high", "xhigh", "max" };
 
     /// <summary>
-    /// 按当前模型从网关拉到的 reasoning_levels 重建 Effort 选项，并默认选最高档。
-    /// 模型未提供能力时退回通用档位（默认 xhigh）。
+    /// 按当前模型真实的 reasoning_levels 重建 Effort 选项，并默认选最高档；
+    /// 模型未提供任何档位时仍保留 max（禁止降低模型能力）。档位保持可选，用户改动生效。
     /// </summary>
     private void ApplyModelEffortOptions(ModelInfo? model, string? preferred)
     {
@@ -726,27 +717,27 @@ public partial class MainWindow : Window
             if (levels != null && levels.Count > 0)
             {
                 items.AddRange(levels
+                    .Where(l => !string.IsNullOrWhiteSpace(l))
                     .Select(l => l.Trim().ToLowerInvariant())
-                    .Where(l => l.Length > 0)
                     .Distinct()
                     .OrderBy(l =>
                     {
                         var index = Array.IndexOf(EffortOrder, l);
-                        return index >= 0 ? index : 99;
+                        return index >= 0 ? index : 0;
                     }));
             }
 
             if (items.Count == 0)
             {
-                items.AddRange(new[] { EffortDefault, "low", "medium", "high", "xhigh" });
+                items.Add("max");
             }
 
+            var fallback = items[^1];
             var keep = !string.IsNullOrWhiteSpace(preferred)
-                       && preferred != "默认（不追加）"
-                       && items.Contains(preferred)
-                ? preferred
-                : items[^1];
-
+                && preferred != EffortDefault
+                && items.Contains(preferred)
+                    ? preferred
+                    : fallback;
             var index = items.IndexOf(keep);
             EffortCombo.ItemsSource = items;
             EffortCombo.SelectedIndex = index >= 0 ? index : items.Count - 1;
@@ -785,7 +776,7 @@ public partial class MainWindow : Window
             ApiKind = _selectedApiKind.ToString(),
             ApiBaseUrl = ApiBaseUrlText.Text?.Trim(),
             ModelId = (ModelBox.SelectedItem as ModelInfo)?.Id,
-            Effort = EffortCombo.SelectedItem as string,
+            Effort = GetSelectedEffortForBackend(),
             ProjectFactsFile = ProjectFactsBox.Text?.Trim(),
             DryRun = DryRunCheck.IsChecked == true,
             ServiceTier = GetSelectedServiceTierTag(),
@@ -794,17 +785,8 @@ public partial class MainWindow : Window
             SegmentReview = SegmentReviewCheck.IsChecked == true,
             SegmentBytes = ReadSegmentBytes(),
             SegmentFiles = ReadSegmentFiles(),
-            Verbosity = ReadComboString(VerbosityCombo, VerbosityOptions, "high"),
-            ReasoningSummary = ReadComboString(ReasoningSummaryCombo, ReasoningSummaryOptions, "detailed"),
-            WebSearch = ReadComboString(WebSearchCombo, WebSearchOptions, "off"),
-            MaxSourceFiles = ReadQualityInt(MaxSourceFilesBox, QualityDefaults.MaxSourceFiles),
-            MaxFileBytes = ReadQualityInt(MaxFileBytesBox, QualityDefaults.MaxFileBytes),
-            MaxHeaderFileBytes = ReadQualityInt(MaxHeaderFileBytesBox, QualityDefaults.MaxHeaderFileBytes),
-            MaxBundleBytes = ReadQualityInt(MaxBundleBytesBox, QualityDefaults.MaxBundleBytes),
-            MaxOutputTokens = ReadQualityInt(MaxOutputTokensBox, QualityDefaults.MaxOutputTokens),
             ExtraModel = ReadOptionalText(ExtraModelBox),
             CombineModel = ReadOptionalText(CombineModelBox),
-            TopP = ReadOptionalDouble(TopPBox),
         };
 
         if (SaveApiKeyCheck.IsChecked == true && !string.IsNullOrWhiteSpace(ApiKeyBox.Text))
@@ -825,9 +807,7 @@ public partial class MainWindow : Window
         _globalDefaults.ApiKind = _selectedApiKind.ToString();
         _globalDefaults.ApiBaseUrl = ApiBaseUrlText.Text?.Trim();
         _globalDefaults.ModelId = (ModelBox.SelectedItem as ModelInfo)?.Id;
-        _globalDefaults.Effort = EffortCombo.SelectedIndex == 0
-            ? "默认（不追加）"
-            : EffortCombo.SelectedItem as string;
+        _globalDefaults.Effort = GetSelectedEffortForBackend();
         _globalDefaults.ProjectFactsFile = ProjectFactsBox.Text?.Trim();
         _globalDefaults.DryRun = DryRunCheck.IsChecked == true;
         _globalDefaults.ServiceTier = GetSelectedServiceTierTag();
@@ -836,17 +816,8 @@ public partial class MainWindow : Window
         _globalDefaults.SegmentReview = SegmentReviewCheck.IsChecked == true;
         _globalDefaults.SegmentBytes = ReadSegmentBytes();
         _globalDefaults.SegmentFiles = ReadSegmentFiles();
-        _globalDefaults.Verbosity = ReadComboString(VerbosityCombo, VerbosityOptions, "high");
-        _globalDefaults.ReasoningSummary = ReadComboString(ReasoningSummaryCombo, ReasoningSummaryOptions, "detailed");
-        _globalDefaults.WebSearch = ReadComboString(WebSearchCombo, WebSearchOptions, "off");
-        _globalDefaults.MaxSourceFiles = ReadQualityInt(MaxSourceFilesBox, QualityDefaults.MaxSourceFiles);
-        _globalDefaults.MaxFileBytes = ReadQualityInt(MaxFileBytesBox, QualityDefaults.MaxFileBytes);
-        _globalDefaults.MaxHeaderFileBytes = ReadQualityInt(MaxHeaderFileBytesBox, QualityDefaults.MaxHeaderFileBytes);
-        _globalDefaults.MaxBundleBytes = ReadQualityInt(MaxBundleBytesBox, QualityDefaults.MaxBundleBytes);
-        _globalDefaults.MaxOutputTokens = ReadQualityInt(MaxOutputTokensBox, QualityDefaults.MaxOutputTokens);
         _globalDefaults.ExtraModel = ReadOptionalText(ExtraModelBox);
         _globalDefaults.CombineModel = ReadOptionalText(CombineModelBox);
-        _globalDefaults.TopP = ReadOptionalDouble(TopPBox);
         _globalDefaults.ApiKeyProtected = SaveApiKeyCheck.IsChecked == true && !string.IsNullOrWhiteSpace(ApiKeyBox.Text)
             ? SettingsStore.ProtectString(ApiKeyBox.Text)
             : null;
@@ -878,6 +849,8 @@ public partial class MainWindow : Window
             return;
         }
         var state = StateCombo.SelectedItem as string ?? "open";
+        // WIP 是 open 的子集：API 仍拉 open，显示层再按 draft/标题过滤。
+        var apiState = state == "WIP" ? "open" : state;
 
         // 自动刷新进行中时，用户再次点击刷新不会取消正在进行的任务。
         if (_isRefreshingPrs)
@@ -899,14 +872,14 @@ public partial class MainWindow : Window
             List<PrListItem> list;
             try
             {
-                list = await _service.ListPrsAsync(author, ForgeRepo, state, _refreshCts.Token);
+                list = await _service.ListPrsAsync(author, ForgeRepo, apiState, _refreshCts.Token);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // 首次失败多为瞬时网络抖动：等 2 秒自动重试一次，仍失败才走外层报错。
                 Log(string.Format(Loc.T("刷新失败，2 秒后自动重试一次：{0}"), ex.Message));
                 await Task.Delay(2000, _refreshCts.Token);
-                list = await _service.ListPrsAsync(author, ForgeRepo, state, _refreshCts.Token);
+                list = await _service.ListPrsAsync(author, ForgeRepo, apiState, _refreshCts.Token);
             }
 
             // 按 PR 号复用旧对象，保留正在运行的 Cts/日志/进度/输出目录，
@@ -989,8 +962,12 @@ public partial class MainWindow : Window
             return;
         }
 
-        var wantWip = PrTabs.SelectedIndex == 1;
-        var filtered = _allPrs.Where(p => IsWip(p) == wantWip).ToList();
+        var state = StateCombo.SelectedItem as string ?? "open";
+        // WIP 页签与下拉协同：WIP 下拉始终只显示 WIP；open 下拉时由页签决定。
+        var wantWip = state == "WIP" || (state == "open" && PrTabs.SelectedIndex == 1);
+        var filtered = state is "all" or "closed"
+            ? _allPrs.ToList()
+            : _allPrs.Where(p => IsWip(p) == wantWip).ToList();
         var selectedNumber = (PrGrid.SelectedItem as PrListItem)?.Number;
         PrGrid.ItemsSource = filtered;
         if (selectedNumber is int number)
@@ -1237,77 +1214,6 @@ public partial class MainWindow : Window
         return Math.Clamp(value, min, max);
     }
 
-    /// <summary>读取组合框当前文本值；兼容字符串项与 ComboBoxItem（取 Tag/Content）。</summary>
-    private static string ReadComboString(ComboBox combo, string[] order, string fallback)
-    {
-        string? value = combo.SelectedItem switch
-        {
-            ComboBoxItem item => (item.Tag as string) ?? (item.Content as string),
-            string text => text,
-            _ => null,
-        };
-
-        if (!string.IsNullOrWhiteSpace(value))
-        {
-            var match = order.FirstOrDefault(o => string.Equals(o, value, StringComparison.OrdinalIgnoreCase));
-            if (match != null)
-            {
-                return match;
-            }
-        }
-
-        return fallback;
-    }
-
-    /// <summary>按值选中组合框项；未知值回退到 fallback。</summary>
-    private static void SetComboString(ComboBox combo, string? value, string[] order, string fallback)
-    {
-        var wanted = fallback;
-        if (!string.IsNullOrWhiteSpace(value))
-        {
-            var match = order.FirstOrDefault(o => string.Equals(o, value, StringComparison.OrdinalIgnoreCase));
-            if (match != null)
-            {
-                wanted = match;
-            }
-        }
-
-        foreach (var obj in combo.Items)
-        {
-            var candidate = obj switch
-            {
-                ComboBoxItem item => (item.Tag as string) ?? (item.Content as string),
-                string text => text,
-                _ => null,
-            };
-            if (string.Equals(candidate, wanted, StringComparison.OrdinalIgnoreCase))
-            {
-                combo.SelectedItem = obj;
-                return;
-            }
-        }
-
-        var index = Array.IndexOf(order, wanted);
-        if (index < 0)
-        {
-            index = Array.IndexOf(order, fallback);
-        }
-        if (index >= 0 && index < combo.ItemCount)
-        {
-            combo.SelectedIndex = index;
-        }
-    }
-
-    /// <summary>读取质量数值框并钳制到默认下限（空/非法回退默认），禁止降质量。</summary>
-    private static int ReadQualityInt(TextBox box, int min)
-    {
-        if (!int.TryParse((box.Text ?? string.Empty).Trim(), out var value))
-        {
-            return min;
-        }
-
-        return Math.Max(value, min);
-    }
 
     private static string? ReadOptionalText(TextBox box)
     {
@@ -1315,37 +1221,17 @@ public partial class MainWindow : Window
         return text.Length == 0 ? null : text;
     }
 
-    private static double? ReadOptionalDouble(TextBox box)
+
+    /// <summary>刷新只读的自动质量推导显示；模型切换/语言切换/加载设置后调用。</summary>
+    private void UpdateQualityAutoText()
     {
-        var text = (box.Text ?? string.Empty).Trim();
-        if (text.Length == 0)
+        var profile = QualityResolver.ResolveQuality(ModelBox.SelectedItem as ModelInfo);
+        var selectedEffort = GetSelectedEffortForBackend();
+        if (!string.IsNullOrEmpty(selectedEffort))
         {
-            return null;
+            profile = profile with { Effort = selectedEffort };
         }
-
-        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
-            ? value
-            : null;
-    }
-
-    /// <summary>把质量设置写入右侧控件；null 数值回退到 Fairies 默认。</summary>
-    private void ApplyQualityToUi(
-        string? verbosity, string? reasoningSummary, string? webSearch,
-        int? maxSourceFiles, int? maxFileBytes, int? maxHeaderFileBytes,
-        int? maxBundleBytes, int? maxOutputTokens,
-        string? extraModel, string? combineModel, double? topP)
-    {
-        SetComboString(VerbosityCombo, verbosity, VerbosityOptions, "high");
-        SetComboString(ReasoningSummaryCombo, reasoningSummary, ReasoningSummaryOptions, "detailed");
-        SetComboString(WebSearchCombo, webSearch, WebSearchOptions, "off");
-        MaxSourceFilesBox.Text = (maxSourceFiles ?? QualityDefaults.MaxSourceFiles).ToString(CultureInfo.InvariantCulture);
-        MaxFileBytesBox.Text = (maxFileBytes ?? QualityDefaults.MaxFileBytes).ToString(CultureInfo.InvariantCulture);
-        MaxHeaderFileBytesBox.Text = (maxHeaderFileBytes ?? QualityDefaults.MaxHeaderFileBytes).ToString(CultureInfo.InvariantCulture);
-        MaxBundleBytesBox.Text = (maxBundleBytes ?? QualityDefaults.MaxBundleBytes).ToString(CultureInfo.InvariantCulture);
-        MaxOutputTokensBox.Text = (maxOutputTokens ?? QualityDefaults.MaxOutputTokens).ToString(CultureInfo.InvariantCulture);
-        ExtraModelBox.Text = extraModel ?? string.Empty;
-        CombineModelBox.Text = combineModel ?? string.Empty;
-        TopPBox.Text = topP?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+        QualityAutoText.Text = Loc.T("自动推导：") + profile.Describe();
     }
 
     private async Task StartReviewAsync(PrListItem pr, string? existingRequestPath)
@@ -1460,7 +1346,7 @@ public partial class MainWindow : Window
         StartPhaseWatch(pr, worksetPath);
         try
         {
-            const int maxAttempts = 3;
+            const int maxAttempts = 5;
             for (var attempt = 1; attempt <= maxAttempts; attempt++)
             {
                 var attemptLines = new List<string>();
@@ -1486,20 +1372,11 @@ public partial class MainWindow : Window
                     worksetPath,
                     options.ServiceTier,
                     options.Stream,
-
                     options.SplitGranularity,
                     options.ForceReview,
-                    options.Verbosity,
-                    options.ReasoningSummary,
-                    options.WebSearch,
-                    options.MaxSourceFiles,
-                    options.MaxFileBytes,
-                    options.MaxHeaderFileBytes,
-                    options.MaxBundleBytes,
-                    options.MaxOutputTokens,
+                    options.Quality,
                     options.ExtraModel,
                     options.CombineModel,
-                    options.TopP,
                     env,
                     RunLog,
                     ct);
@@ -1611,7 +1488,8 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// 分段审查：逐段独立 request/workset 调用 Fairies，完整透传质量参数。
-    /// 每段成功即落盘 <c>seg-{label}/verdict.json</c> 检查点，重跑时跳过有效段；
+    /// 每段成功即落盘 <c>seg-{label}/verdict.json</c> 与 <c>seg-{label}/meta.json</c> 检查点，
+    /// 重跑时模型与段 patch 哈希一致才跳过该段；
     /// 失败段写 <c>failed.json</c>，汇总按失败段数给出 partial / reply_no_verdict。
     /// </summary>
     private async Task<bool> RunSegmentedReviewAsync(
@@ -1650,9 +1528,11 @@ public partial class MainWindow : Window
             var label = i.ToString("D2", CultureInfo.InvariantCulture);
             var segDir = Path.Combine(outDir, $"seg-{label}");
             var startPercent = Math.Clamp(10 + (int)(80.0 * (i - 1) / total), 0, 99);
+            var segmentHash = ComputePatchHash(segment.Patch);
 
             // 顶层段目录与 label 一一对应；二分产生的 seg-{label}-{h} 子段不单独复用。
-            var reused = TryLoadSegmentVerdict(segDir);
+            // 复用前校验 meta.json：模型或段 patch 变了就重跑，避免拿旧模型的结果充数。
+            var reused = TryLoadSegmentVerdict(segDir, options.ModelId, segmentHash);
             if (reused != null)
             {
                 LogFor(pr, string.Format(Loc.T("PR #{0} 分段 {1}/{2} 复用已完成的检查点：{3}"), pr.Number, i, total, segDir));
@@ -1665,7 +1545,7 @@ public partial class MainWindow : Window
                 if (outcome.Ok)
                 {
                     var merged = MergeSegmentVerdicts(outcome.Verdicts);
-                    SaveSegmentVerdict(pr, segDir, merged);
+                    SaveSegmentVerdict(pr, segDir, merged, options.ModelId, segmentHash);
                     ApplyVerdict(merged, i);
                 }
                 else
@@ -1837,17 +1717,9 @@ public partial class MainWindow : Window
                 context.Options.Stream,
                 context.Options.SplitGranularity,
                 context.Options.ForceReview,
-                context.Options.Verbosity,
-                context.Options.ReasoningSummary,
-                context.Options.WebSearch,
-                context.Options.MaxSourceFiles,
-                context.Options.MaxFileBytes,
-                context.Options.MaxHeaderFileBytes,
-                context.Options.MaxBundleBytes,
-                context.Options.MaxOutputTokens,
+                context.Options.Quality,
                 context.Options.ExtraModel,
                 context.Options.CombineModel,
-                context.Options.TopP,
                 context.Env,
                 SegLog,
                 context.Ct);
@@ -1899,9 +1771,62 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>读取段检查点：<c>classification</c> 非空才算有效，否则该段需要重跑。</summary>
-    private static Verdict? TryLoadSegmentVerdict(string segDir)
+    /// <summary>段 patch 的 SHA256（UTF-8，大写十六进制），用于判定检查点是否仍对应当前分段。</summary>
+    private static string ComputePatchHash(string patch)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(patch ?? string.Empty)));
+
+    /// <summary>写 <c>meta.json</c>：记录该段使用的模型、patch 哈希与文件列表，作为复用前置条件。</summary>
+    private static void SaveSegmentMeta(string segDir, string model, string patchHash, IReadOnlyList<string> files)
     {
+        Directory.CreateDirectory(segDir);
+        var meta = new
+        {
+            model,
+            patchHash,
+            files = files.Count > 0 ? files : Array.Empty<string>(),
+        };
+        var json = JsonSerializer.Serialize(meta, new JsonSerializerOptions { WriteIndented = true });
+        File.WriteAllText(Path.Combine(segDir, "meta.json"), json + Environment.NewLine, new UTF8Encoding(false));
+    }
+
+    /// <summary>meta.json 存在且模型（Ordinal）与段 patch 哈希（OrdinalIgnoreCase）都一致才可复用；解析失败按不匹配处理。</summary>
+    private static bool SegmentMetaMatches(string segDir, string model, string patchHash)
+    {
+        var path = Path.Combine(segDir, "meta.json");
+        if (!File.Exists(path))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("model", out var metaModel)
+                || metaModel.ValueKind != JsonValueKind.String
+                || !string.Equals(metaModel.GetString(), model, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            return root.TryGetProperty("patchHash", out var metaHash)
+                && metaHash.ValueKind == JsonValueKind.String
+                && string.Equals(metaHash.GetString(), patchHash, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>读取段检查点：meta 校验通过且 <c>classification</c> 非空才算有效，否则该段需要重跑。</summary>
+    private static Verdict? TryLoadSegmentVerdict(string segDir, string model, string patchHash)
+    {
+        if (!SegmentMetaMatches(segDir, model, patchHash))
+        {
+            return null;
+        }
+
         var path = Path.Combine(segDir, "verdict.json");
         if (!File.Exists(path))
         {
@@ -1920,7 +1845,38 @@ public partial class MainWindow : Window
         }
     }
 
-    private void SaveSegmentVerdict(PrListItem pr, string segDir, Verdict verdict)
+    /// <summary>从段 request.json 的 patch 提取该段文件列表，写入 meta 供人工核对。</summary>
+    private static IReadOnlyList<string> ReadSegmentFileList(string segDir)
+    {
+        var path = Path.Combine(segDir, "request.json");
+        if (!File.Exists(path))
+        {
+            return Array.Empty<string>();
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
+            if (!doc.RootElement.TryGetProperty("patch", out var patchElement)
+                || patchElement.ValueKind != JsonValueKind.String)
+            {
+                return Array.Empty<string>();
+            }
+
+            // 整段 patch 不切分（上限取 int.MaxValue），只借 Split 的文件解析结果。
+            return ReviewSplitter.Split(patchElement.GetString() ?? string.Empty, int.MaxValue, int.MaxValue)
+                .SelectMany(segment => segment.Files)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+        }
+        catch
+        {
+            return Array.Empty<string>();
+        }
+    }
+
+    private void SaveSegmentVerdict(
+        PrListItem pr, string segDir, Verdict verdict, string model, string patchHash)
     {
         try
         {
@@ -1928,6 +1884,9 @@ public partial class MainWindow : Window
             var target = Path.Combine(segDir, "verdict.json");
             var json = JsonSerializer.Serialize(verdict, new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(target, json + Environment.NewLine, new UTF8Encoding(false));
+
+            // verdict 与 meta 一起更新，复用判断才不会读到上一次模型留下的半套检查点。
+            SaveSegmentMeta(segDir, model, patchHash, ReadSegmentFileList(segDir));
 
             // 该段此前失败过的标记已作废，避免下次重跑又被判为待重跑。
             var failedPath = Path.Combine(segDir, "failed.json");
@@ -2002,6 +1961,9 @@ public partial class MainWindow : Window
                      "APIConnectionError", "APITimeoutError", "Connection error", "ConnectionError",
                      "Timeout", "timed out", "RateLimit", "429", "502", "503", "504",
                      "ServerError", "Internal Server Error", "temporarily unavailable",
+                     "Didn't receive a `response.completed` event", "response.completed",
+                     "stream ended without response.completed", "APIStatusError", "408",
+                     "SchemaError", "missing required key", "did not match the requested schema",
                  })
         {
             if (value.Contains(marker, StringComparison.OrdinalIgnoreCase))
@@ -2456,47 +2418,8 @@ public partial class MainWindow : Window
             throw new InvalidOperationException(Loc.T("请先点“刷新模型列表”并从下拉选择模型。"));
         }
 
-        var spec = $"{SpecPrefixFor(options.ApiKind)}:{options.ModelId}";
-        var effort = NormalizeEffortForModel(options);
-        if (!string.IsNullOrEmpty(effort) && effort != EffortDefault)
-        {
-            spec += "@" + effort;
-        }
-
-        return spec;
-    }
-
-    /// <summary>把用户选择的思考深度映射到当前模型实际支持的档位；默认取最高支持档。</summary>
-    private string? NormalizeEffortForModel(ReviewRunOptions options)
-    {
-        var selected = options.Effort;
-        if (string.IsNullOrEmpty(selected) || selected == EffortDefault)
-        {
-            return null;
-        }
-
-        var model = _lastModels.FirstOrDefault(m => string.Equals(m.Id, options.ModelId, StringComparison.Ordinal));
-        var levels = model?.ReasoningLevels;
-        if (levels == null || levels.Count == 0)
-        {
-            return selected;
-        }
-
-        if (levels.Any(l => string.Equals(l, selected, StringComparison.OrdinalIgnoreCase)))
-        {
-            return selected;
-        }
-
-        foreach (var candidate in new[] { "max", "xhigh", "high", "medium", "low", "minimal" })
-        {
-            var found = levels.FirstOrDefault(l => string.Equals(l, candidate, StringComparison.OrdinalIgnoreCase));
-            if (found != null)
-            {
-                return found;
-            }
-        }
-
-        return selected;
+        // effort 唯一来源：QualityResolver.Effort（模型 reasoning_levels 推导）；为空则不带 @ 后缀。
+        return options.Quality.ModelSpecWithEffort($"{SpecPrefixFor(options.ApiKind)}:{options.ModelId}");
     }
 
     /// <summary>按当前 API 类型构造子进程环境：OpenAI/Responses 注入 OPENAI_BASE_URL + OPENAI_API_KEY，
@@ -2556,12 +2479,21 @@ public partial class MainWindow : Window
             ? typed
             : (_apiKeys.TryGetValue(keyEnv, out var stored) ? stored : null);
 
+        var modelInfo = ModelBox.SelectedItem as ModelInfo;
+        var quality = QualityResolver.ResolveQuality(modelInfo);
+        // 档位可选：用户在下拉里的选择覆盖默认（默认已是模型最高档）。
+        var selectedEffort = GetSelectedEffortForBackend();
+        if (!string.IsNullOrEmpty(selectedEffort))
+        {
+            quality = quality with { Effort = selectedEffort };
+        }
+
         return new ReviewRunOptions
         {
             ApiKind = kind,
             ApiBaseUrl = (ApiBaseUrlText.Text ?? string.Empty).Trim(),
-            ModelId = (ModelBox.SelectedItem as ModelInfo)?.Id ?? string.Empty,
-            Effort = EffortCombo.SelectedIndex == 0 ? null : EffortCombo.SelectedItem as string,
+            ModelId = modelInfo?.Id ?? string.Empty,
+            Effort = quality.Effort,
             ServiceTier = GetSelectedServiceTierForBackend(),
             Stream = StreamCheck.IsChecked == true,
             SplitGranularity = GetSelectedSplitGranularityTag(),
@@ -2574,17 +2506,9 @@ public partial class MainWindow : Window
             ApiKey = key,
             RepoPath = GetRepoPath(),
             Author = AuthorBox.Text?.Trim() ?? string.Empty,
-            Verbosity = ReadComboString(VerbosityCombo, VerbosityOptions, "high"),
-            ReasoningSummary = ReadComboString(ReasoningSummaryCombo, ReasoningSummaryOptions, "detailed"),
-            WebSearch = ReadComboString(WebSearchCombo, WebSearchOptions, "off"),
-            MaxSourceFiles = ReadQualityInt(MaxSourceFilesBox, QualityDefaults.MaxSourceFiles),
-            MaxFileBytes = ReadQualityInt(MaxFileBytesBox, QualityDefaults.MaxFileBytes),
-            MaxHeaderFileBytes = ReadQualityInt(MaxHeaderFileBytesBox, QualityDefaults.MaxHeaderFileBytes),
-            MaxBundleBytes = ReadQualityInt(MaxBundleBytesBox, QualityDefaults.MaxBundleBytes),
-            MaxOutputTokens = ReadQualityInt(MaxOutputTokensBox, QualityDefaults.MaxOutputTokens),
             ExtraModel = ReadOptionalText(ExtraModelBox),
             CombineModel = ReadOptionalText(CombineModelBox),
-            TopP = ReadOptionalDouble(TopPBox),
+            Quality = quality,
         };
     }
 
@@ -2889,6 +2813,7 @@ public partial class MainWindow : Window
         var model = ModelBox.SelectedItem as ModelInfo;
         ShowModelDetail(model?.Id);
         ApplyModelEffortOptions(model, EffortCombo.SelectedItem as string);
+        UpdateQualityAutoText();
         SaveSettings();
     }
 
@@ -2896,6 +2821,7 @@ public partial class MainWindow : Window
     {
         if (!_applyingEffortOptions)
         {
+            UpdateQualityAutoText();
             SaveSettings();
         }
     }
@@ -3115,15 +3041,7 @@ public sealed class ReviewRunOptions
     public string? ApiKey { get; init; }
     public string RepoPath { get; init; } = "";
     public string Author { get; init; } = "";
-    public string Verbosity { get; init; } = "high";
-    public string ReasoningSummary { get; init; } = "detailed";
-    public string WebSearch { get; init; } = "off";
-    public int MaxSourceFiles { get; init; } = 50;
-    public int MaxFileBytes { get; init; } = 500_000;
-    public int MaxHeaderFileBytes { get; init; } = 150_000;
-    public int MaxBundleBytes { get; init; } = 1_000_000;
-    public int MaxOutputTokens { get; init; } = 40_000;
+    public QualityProfile Quality { get; init; } = QualityResolver.ResolveQuality(null);
     public string? ExtraModel { get; init; }
     public string? CombineModel { get; init; }
-    public double? TopP { get; init; }
 }

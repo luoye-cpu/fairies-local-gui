@@ -161,17 +161,9 @@ public sealed class BackendService
         bool stream,
         string splitGranularity,
         bool forceReview,
-        string verbosity,
-        string reasoningSummary,
-        string webSearch,
-        int maxSourceFiles,
-        int maxFileBytes,
-        int maxHeaderFileBytes,
-        int maxBundleBytes,
-        int maxOutputTokens,
+        QualityProfile quality,
         string? extraModelSpec,
         string? combineModelSpec,
-        double? topP,
         IReadOnlyDictionary<string, string> extraEnv,
         Action<string> onLog,
         CancellationToken ct)
@@ -193,49 +185,49 @@ public sealed class BackendService
             psi.ArgumentList.Add(worksetPath!);
         }
 
-        // 任何 max-* 低于 Fairies 默认即钳到默认，绝不降质量（R2）。
-        maxSourceFiles = Math.Max(maxSourceFiles, 50);
-        maxFileBytes = Math.Max(maxFileBytes, 500_000);
-        maxHeaderFileBytes = Math.Max(maxHeaderFileBytes, 150_000);
-        maxBundleBytes = Math.Max(maxBundleBytes, 1_000_000);
-        maxOutputTokens = Math.Max(maxOutputTokens, 40_000);
-
+        // 质量参数全部来自模型真实能力（QualityProfile），不再按 Fairies 默认下限钳制。
         psi.ArgumentList.Add("--max-bundle-bytes");
-        psi.ArgumentList.Add(maxBundleBytes.ToString(CultureInfo.InvariantCulture));
+        psi.ArgumentList.Add(quality.MaxBundleBytes.ToString(CultureInfo.InvariantCulture));
         psi.ArgumentList.Add("--max-patch-bytes");
-        psi.ArgumentList.Add("500000");
+        psi.ArgumentList.Add(quality.MaxPatchBytes.ToString(CultureInfo.InvariantCulture));
         psi.ArgumentList.Add("--max-output-tokens");
-        psi.ArgumentList.Add(maxOutputTokens.ToString(CultureInfo.InvariantCulture));
+        psi.ArgumentList.Add(quality.MaxOutputTokens.ToString(CultureInfo.InvariantCulture));
 
         // 在既有 --max-* 之后按固定顺序追加质量参数（design C-BACKEND@4）。
         psi.ArgumentList.Add("--max-source-files");
-        psi.ArgumentList.Add(maxSourceFiles.ToString(CultureInfo.InvariantCulture));
+        psi.ArgumentList.Add(quality.MaxSourceFiles.ToString(CultureInfo.InvariantCulture));
         psi.ArgumentList.Add("--max-file-bytes");
-        psi.ArgumentList.Add(maxFileBytes.ToString(CultureInfo.InvariantCulture));
+        psi.ArgumentList.Add(quality.MaxFileBytes.ToString(CultureInfo.InvariantCulture));
         psi.ArgumentList.Add("--max-header-file-bytes");
-        psi.ArgumentList.Add(maxHeaderFileBytes.ToString(CultureInfo.InvariantCulture));
-        psi.ArgumentList.Add("--verbosity");
-        psi.ArgumentList.Add(verbosity);
+        psi.ArgumentList.Add(quality.MaxHeaderFileBytes.ToString(CultureInfo.InvariantCulture));
+
+        // 仅当模型支持 verbosity 时才传；否则沿用后端默认（不传）。
+        if (!string.IsNullOrEmpty(quality.Verbosity))
+        {
+            psi.ArgumentList.Add("--verbosity");
+            psi.ArgumentList.Add(quality.Verbosity);
+        }
+
         psi.ArgumentList.Add("--reasoning-summary");
-        psi.ArgumentList.Add(reasoningSummary);
+        psi.ArgumentList.Add(quality.ReasoningSummary);
         psi.ArgumentList.Add("--web-search");
-        psi.ArgumentList.Add(webSearch);
-        if (topP.HasValue)
+        psi.ArgumentList.Add(quality.WebSearch);
+        if (quality.TopP.HasValue)
         {
             psi.ArgumentList.Add("--top-p");
-            psi.ArgumentList.Add(topP.Value.ToString(CultureInfo.InvariantCulture));
+            psi.ArgumentList.Add(quality.TopP.Value.ToString(CultureInfo.InvariantCulture));
         }
 
         if (!string.IsNullOrWhiteSpace(extraModelSpec))
         {
             psi.ArgumentList.Add("--extra-model");
-            psi.ArgumentList.Add(extraModelSpec!);
+            psi.ArgumentList.Add(EnsureEffortSuffix(extraModelSpec!));
         }
 
         if (!string.IsNullOrWhiteSpace(combineModelSpec))
         {
             psi.ArgumentList.Add("--combine-model");
-            psi.ArgumentList.Add(combineModelSpec!);
+            psi.ArgumentList.Add(EnsureEffortSuffix(combineModelSpec!));
         }
 
         // 仅在明确指定 tier 时透传；空串/null 沿用 Fairies 默认（flex-2h）。
@@ -253,7 +245,7 @@ public sealed class BackendService
         // --model 原样透传，不改写其 effort 后缀；拆分参数沿用同一 baseSpec 与 effort。
         psi.ArgumentList.Add("--model");
         psi.ArgumentList.Add(model);
-        AppendSplitModels(model, splitGranularity, forceReview, psi);
+        AppendSplitModels(model, quality.Effort, splitGranularity, forceReview, psi);
 
         foreach (var kv in extraEnv)
         {
@@ -408,16 +400,21 @@ public sealed class BackendService
         return response?.Models ?? new List<ModelInfo>();
     }
 
+    /// <summary>模型 spec 缺少 @effort 时补 @max，禁止因缺省而降低模型能力。</summary>
+    private static string EnsureEffortSuffix(string spec)
+        => spec.Contains('@') ? spec : spec + "@max";
+
     /// <summary>
     /// 按拆分粒度追加 --triage-model / --vet-model，复用 --model 的 baseSpec 与 effort。
     /// forceReview 为 true 时强制跳过 triage：不传 --triage-model，但 --vet-model 仍按粒度保留。
     /// </summary>
-    private static void AppendSplitModels(string model, string splitGranularity, bool forceReview, ProcessStartInfo psi)
+    private static void AppendSplitModels(
+        string model, string? effort, string splitGranularity, bool forceReview, ProcessStartInfo psi)
     {
         var at = model.IndexOf('@');
         var baseSpec = at >= 0 ? model.Substring(0, at) : model;
-        var effort = at >= 0 && at + 1 < model.Length ? model.Substring(at + 1) : "max";
-        var splitModel = baseSpec + "@" + effort;
+        // effort 由 QualityProfile 决定；为空表示模型无可用档位，split spec 不带 @ 后缀。
+        var splitModel = string.IsNullOrEmpty(effort) ? baseSpec : baseSpec + "@" + effort;
 
         switch (splitGranularity)
         {

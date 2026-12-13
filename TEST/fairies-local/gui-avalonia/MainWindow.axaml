@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="FairiesLocalGui.Avalonia.MainWindow"
         xmlns:local="clr-namespace:FairiesLocalGui.Avalonia"
-        Title="Fairies 本地预审（Avalonia） v0.1.9"
+        Title="Fairies 本地预审（Avalonia） v0.1.10"
         Width="1280" Height="860"
         WindowStartupLocation="CenterScreen"
         Opened="Window_Opened" Closing="Window_Closing">
@@ -197,6 +197,9 @@
                         <TextBlock x:Name="ModelDetailText" Text="" FontSize="11" Foreground="#666666"
                                    TextWrapping="Wrap" Margin="0,0,0,8"/>
 
+                        <TextBlock x:Name="QualityAutoText" Text="" FontSize="11" Foreground="#666666"
+                                   TextWrapping="Wrap" Margin="0,0,0,8"/>
+
                         <TextBlock Text="Effort"/>
                         <ComboBox x:Name="EffortCombo" Height="30" Margin="0,2,0,8"
                                   SelectionChanged="EffortCombo_SelectionChanged"/>
@@ -243,52 +246,8 @@
                                  HorizontalAlignment="Left" Margin="0,2,0,8"
                                  VerticalContentAlignment="Center"/>
 
-                        <Expander Header="高级质量设置" IsExpanded="False" Margin="0,0,0,8">
+                        <Expander Header="高级质量设置（自动推导，无需填写）" IsExpanded="False" Margin="0,0,0,8">
                             <StackPanel>
-                                <TextBlock Text="输出详细度"/>
-                                <ComboBox x:Name="VerbosityCombo" Height="30" Margin="0,2,0,8"
-                                          HorizontalAlignment="Stretch" SelectedIndex="2">
-                                    <ComboBoxItem Content="low" Tag="low"/>
-                                    <ComboBoxItem Content="medium" Tag="medium"/>
-                                    <ComboBoxItem Content="high" Tag="high"/>
-                                </ComboBox>
-
-                                <TextBlock Text="推理摘要"/>
-                                <ComboBox x:Name="ReasoningSummaryCombo" Height="30" Margin="0,2,0,8"
-                                          HorizontalAlignment="Stretch" SelectedIndex="2">
-                                    <ComboBoxItem Content="auto" Tag="auto"/>
-                                    <ComboBoxItem Content="concise" Tag="concise"/>
-                                    <ComboBoxItem Content="detailed" Tag="detailed"/>
-                                </ComboBox>
-
-                                <TextBlock Text="联网搜索"/>
-                                <ComboBox x:Name="WebSearchCombo" Height="30" Margin="0,2,0,8"
-                                          HorizontalAlignment="Stretch" SelectedIndex="0">
-                                    <ComboBoxItem Content="off" Tag="off"/>
-                                    <ComboBoxItem Content="live" Tag="live"/>
-                                    <ComboBoxItem Content="cached" Tag="cached"/>
-                                </ComboBox>
-
-                                <TextBlock Text="源文件数（只可调高）"/>
-                                <TextBox x:Name="MaxSourceFilesBox" Height="28" Text="50" Margin="0,2,0,6"
-                                         VerticalContentAlignment="Center"/>
-
-                                <TextBlock Text="单文件上限（只可调高）"/>
-                                <TextBox x:Name="MaxFileBytesBox" Height="28" Text="500000" Margin="0,2,0,6"
-                                         VerticalContentAlignment="Center"/>
-
-                                <TextBlock Text="头文件上限（只可调高）"/>
-                                <TextBox x:Name="MaxHeaderFileBytesBox" Height="28" Text="150000" Margin="0,2,0,6"
-                                         VerticalContentAlignment="Center"/>
-
-                                <TextBlock Text="输入总包（只可调高）"/>
-                                <TextBox x:Name="MaxBundleBytesBox" Height="28" Text="1000000" Margin="0,2,0,6"
-                                         VerticalContentAlignment="Center"/>
-
-                                <TextBlock Text="输出上限（只可调高）"/>
-                                <TextBox x:Name="MaxOutputTokensBox" Height="28" Text="40000" Margin="0,2,0,6"
-                                         VerticalContentAlignment="Center"/>
-
                                 <TextBlock Text="多模型合议"/>
                                 <TextBox x:Name="ExtraModelBox" Height="28" Margin="0,2,0,6"
                                          PlaceholderText="空=不合议，如 openai:raccoon/sn-kimi-k3-1-pro@max"
@@ -296,10 +255,6 @@
 
                                 <TextBlock Text="合议汇总"/>
                                 <TextBox x:Name="CombineModelBox" Height="28" Margin="0,2,0,6"
-                                         PlaceholderText="空=不设" VerticalContentAlignment="Center"/>
-
-                                <TextBlock Text="采样 top-p"/>
-                                <TextBox x:Name="TopPBox" Height="28" Margin="0,2,0,6"
                                          PlaceholderText="空=不设" VerticalContentAlignment="Center"/>
                             </StackPanel>
                         </Expander>
