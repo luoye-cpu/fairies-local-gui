@@ -1,17 +1,30 @@
 using System;
 using System.Globalization;
+using Avalonia;
 using Avalonia.Data.Converters;
 using Avalonia.Media;
+using Avalonia.Styling;
 
 namespace FairiesLocalGui.Avalonia;
 
-/// <summary>把审查状态字符串按前缀映射为状态列背景色；未知状态返回透明。</summary>
+/// <summary>把审查状态字符串按前缀映射为状态列背景色；未知状态返回透明。深色主题使用更暗的底色。</summary>
 public sealed class ReviewStateBrushConverter : IValueConverter
 {
-    private static readonly IBrush RunningBrush = new SolidColorBrush(Color.Parse("#DCEBFF"));
-    private static readonly IBrush SuccessBrush = new SolidColorBrush(Color.Parse("#DDF4DD"));
-    private static readonly IBrush FailureBrush = new SolidColorBrush(Color.Parse("#FBE0E0"));
-    private static readonly IBrush CancelledBrush = new SolidColorBrush(Color.Parse("#EEEEEE"));
+    private static readonly IBrush RunningLightBrush = new SolidColorBrush(Color.Parse("#DCEBFF"));
+    private static readonly IBrush RunningDarkBrush = new SolidColorBrush(Color.Parse("#2B3A55"));
+    private static readonly IBrush SuccessLightBrush = new SolidColorBrush(Color.Parse("#DDF4DD"));
+    private static readonly IBrush SuccessDarkBrush = new SolidColorBrush(Color.Parse("#24422A"));
+    private static readonly IBrush FailureLightBrush = new SolidColorBrush(Color.Parse("#FBE0E0"));
+    private static readonly IBrush FailureDarkBrush = new SolidColorBrush(Color.Parse("#4A2626"));
+    private static readonly IBrush CancelledLightBrush = new SolidColorBrush(Color.Parse("#EEEEEE"));
+    private static readonly IBrush CancelledDarkBrush = new SolidColorBrush(Color.Parse("#333333"));
+
+    private static bool IsDark => Application.Current?.ActualThemeVariant == ThemeVariant.Dark;
+
+    private static IBrush RunningBrush => IsDark ? RunningDarkBrush : RunningLightBrush;
+    private static IBrush SuccessBrush => IsDark ? SuccessDarkBrush : SuccessLightBrush;
+    private static IBrush FailureBrush => IsDark ? FailureDarkBrush : FailureLightBrush;
+    private static IBrush CancelledBrush => IsDark ? CancelledDarkBrush : CancelledLightBrush;
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {

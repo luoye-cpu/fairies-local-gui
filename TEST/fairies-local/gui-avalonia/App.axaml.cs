@@ -3,6 +3,7 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Styling;
 using Avalonia.Threading;
 
 namespace FairiesLocalGui.Avalonia;
@@ -18,6 +19,20 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            // 创建窗口前先按已保存的偏好应用主题；读取失败时保持系统默认，不阻塞启动。
+            try
+            {
+                var savedTheme = SettingsStore.Load().Theme;
+                RequestedThemeVariant =
+                    string.Equals(savedTheme, "Light", StringComparison.OrdinalIgnoreCase) ? ThemeVariant.Light :
+                    string.Equals(savedTheme, "Dark", StringComparison.OrdinalIgnoreCase) ? ThemeVariant.Dark :
+                    ThemeVariant.Default;
+            }
+            catch
+            {
+                RequestedThemeVariant = ThemeVariant.Default;
+            }
+
             var smoke = desktop.Args?.Any(a => string.Equals(a, "--smoke", StringComparison.OrdinalIgnoreCase)) == true;
 
             var window = new MainWindow();

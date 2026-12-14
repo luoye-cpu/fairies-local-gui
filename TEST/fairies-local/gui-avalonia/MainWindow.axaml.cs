@@ -18,6 +18,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 
@@ -46,6 +47,15 @@ public partial class MainWindow : Window
     private ApiKind _selectedApiKind = ApiKind.Responses;
     private bool _settingsLoaded;
     private string? _savedModelId;
+    private bool _applyingTheme;
+
+    // System/Light/Dark 的取值（持久化用英文标识，界面文案走 Loc.T 本地化）。
+    private static readonly (string Value, string ZhLabel)[] ThemeItems =
+    {
+        ("System", "跟随系统"),
+        ("Light", "浅色"),
+        ("Dark", "深色"),
+    };
 
     private PrDetailService? _detailService;
     private CancellationTokenSource? _detailCts;
@@ -134,7 +144,7 @@ public partial class MainWindow : Window
     /// <summary>按当前语言刷新主界面静态文案（不触碰绑定表达式）。</summary>
     private void ApplyLanguage()
     {
-        Title = Loc.T("Fairies 本地预审（Avalonia） v0.1.11");
+        Title = Loc.T("Fairies 本地预审（Avalonia） v0.1.12");
 
         foreach (var visual in this.GetVisualDescendants())
         {
@@ -186,6 +196,112 @@ public partial class MainWindow : Window
         RefreshEffortItems();
         UpdateApiKindUi();
         UpdateQualityAutoText();
+        PopulateThemeCombo();
+    }
+
+    /// <summary>
+    /// 按保存的主题值（System/Light/Dark）切换运行时主题，并同步到 ThemeCombo 选中项。
+    /// 未知值回退为 System（跟随系统）。供启动加载与下拉选择共用。
+    /// </summary>
+    internal void ApplyTheme(string? theme)
+    {
+        var normalized = NormalizeTheme(theme);
+        if (Application.Current is { } app)
+        {
+            app.RequestedThemeVariant = normalized switch
+            {
+                "Light" => ThemeVariant.Light,
+                "Dark" => ThemeVariant.Dark,
+                _ => ThemeVariant.Default,
+            };
+        }
+
+        SelectThemeInCombo(normalized);
+
+        // 状态列底色由 converter 在渲染时一次性求值；主题切换后需重建 DataGrid 行才能按新主题重算。
+        // 延迟到主题变更落地后再刷新，避免读到尚未更新的 ActualThemeVariant。
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_settingsLoaded)
+            {
+                return;
+            }
+
+            ApplyPrFilter();
+            PrGrid.InvalidateVisual();
+        }, DispatcherPriority.Background);
+    }
+
+    /// <summary>测试入口：填充主题下拉、按给定值应用主题并立即保存（不依赖窗口显示）。</summary>
+    internal void ApplyThemeForTest(string? theme)
+    {
+        PopulateThemeCombo();
+        _settingsLoaded = true;
+        ApplyTheme(theme);
+        SaveSettings();
+    }
+
+    /// <summary>用本地化文案填充 ThemeCombo，并尽量保持当前选中值（切换语言时刷新文案）。</summary>
+    private void PopulateThemeCombo()
+    {
+        var current = GetSelectedThemeValue();
+        _applyingTheme = true;
+        try
+        {
+            ThemeCombo.Items.Clear();
+            foreach (var (value, label) in ThemeItems)
+            {
+                ThemeCombo.Items.Add(new ComboBoxItem { Tag = value, Content = Loc.T(label) });
+            }
+        }
+        finally
+        {
+            _applyingTheme = false;
+        }
+
+        SelectThemeInCombo(current);
+    }
+
+    private void SelectThemeInCombo(string? theme)
+    {
+        var wanted = NormalizeTheme(theme);
+        _applyingTheme = true;
+        try
+        {
+            foreach (var obj in ThemeCombo.Items)
+            {
+                if (obj is ComboBoxItem item && string.Equals(item.Tag as string, wanted, StringComparison.Ordinal))
+                {
+                    ThemeCombo.SelectedItem = item;
+                    return;
+                }
+            }
+
+            ThemeCombo.SelectedIndex = 0;
+        }
+        finally
+        {
+            _applyingTheme = false;
+        }
+    }
+
+    private string GetSelectedThemeValue()
+        => (ThemeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "System";
+
+    private static string NormalizeTheme(string? theme)
+        => string.Equals(theme, "Light", StringComparison.OrdinalIgnoreCase) ? "Light"
+         : string.Equals(theme, "Dark", StringComparison.OrdinalIgnoreCase) ? "Dark"
+         : "System";
+
+    private void ThemeCombo_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (!_settingsLoaded || _applyingTheme)
+        {
+            return;
+        }
+
+        ApplyTheme(GetSelectedThemeValue());
+        SaveSettings();
     }
 
     private static bool IsInsideDataGrid(Visual visual)
@@ -323,6 +439,8 @@ public partial class MainWindow : Window
             _prSettings = s.PrSettings ?? new Dictionary<int, PrReviewSettings>();
             Loc.SetLanguage(s.Language);
             LanguageCombo.SelectedItem = Loc.Current == AppLanguage.English ? "English" : "中文";
+            PopulateThemeCombo();
+            ApplyTheme(s.Theme);
             RefreshEffortItems();
             if (!string.IsNullOrWhiteSpace(s.RepoPath)) RepoPathBox.Text = s.RepoPath;
             if (!string.IsNullOrWhiteSpace(s.Author)) AuthorBox.Text = s.Author;
@@ -409,6 +527,7 @@ public partial class MainWindow : Window
             s.Author = AuthorBox.Text?.Trim();
             s.State = StateCombo.SelectedItem as string;
             s.Language = Loc.Current == AppLanguage.English ? "en" : "zh";
+            s.Theme = GetSelectedThemeValue();
             s.SaveApiKey = SaveApiKeyCheck.IsChecked == true;
             s.PrSettings = _prSettings;
 

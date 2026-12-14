@@ -17,7 +17,7 @@ public static class Loc
 
     private static readonly Dictionary<string, string> ZhToEn = new(StringComparer.Ordinal)
     {
-        ["Fairies 本地预审（Avalonia） v0.1.11"] = "Fairies Local Review (Avalonia) v0.1.11",
+        ["Fairies 本地预审（Avalonia） v0.1.12"] = "Fairies Local Review (Avalonia) v0.1.12",
         ["仓库路径："] = "Repository path:",
         ["自动检测或选择本地 FFmpeg clone 路径"] = "Auto-detect or select a local FFmpeg clone",
         ["自动检测"] = "Auto-detect",
@@ -26,6 +26,10 @@ public static class Loc
         ["Forgejo 用户名"] = "Forgejo username",
         ["状态："] = "State:",
         ["语言 / Language："] = "Language:",
+        ["主题"] = "Theme",
+        ["跟随系统"] = "System",
+        ["浅色"] = "Light",
+        ["深色"] = "Dark",
         ["刷新我的 PR"] = "Refresh my PRs",
         ["编号"] = "No.",
         ["标题"] = "Title",

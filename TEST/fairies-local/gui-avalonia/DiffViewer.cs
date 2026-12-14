@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Media;
+using Avalonia.Styling;
 
 namespace FairiesLocalGui.Avalonia;
 
@@ -18,13 +19,19 @@ public sealed class DiffViewer : UserControl
     private const int MaxRenderedLines = 20000;
     private const int LineNumberWidth = 5;
 
-    private static readonly IBrush AddBackground = new SolidColorBrush(Color.Parse("#E6FFEC"));
-    private static readonly IBrush RemoveBackground = new SolidColorBrush(Color.Parse("#FFEBE9"));
-    private static readonly IBrush HunkHeaderBackground = new SolidColorBrush(Color.Parse("#DCEBFF"));
-    private static readonly IBrush MetaBackground = new SolidColorBrush(Color.Parse("#F2F2F2"));
+    private static readonly IBrush AddLightBackground = new SolidColorBrush(Color.Parse("#E6FFEC"));
+    private static readonly IBrush AddDarkBackground = new SolidColorBrush(Color.Parse("#1E3A2A"));
+    private static readonly IBrush RemoveLightBackground = new SolidColorBrush(Color.Parse("#FFEBE9"));
+    private static readonly IBrush RemoveDarkBackground = new SolidColorBrush(Color.Parse("#3A2020"));
+    private static readonly IBrush HunkLightBackground = new SolidColorBrush(Color.Parse("#DCEBFF"));
+    private static readonly IBrush HunkDarkBackground = new SolidColorBrush(Color.Parse("#1E2A3A"));
+    private static readonly IBrush MetaLightBackground = new SolidColorBrush(Color.Parse("#F2F2F2"));
+    private static readonly IBrush MetaDarkBackground = new SolidColorBrush(Color.Parse("#2A2A2A"));
 
     // 行号与标记靠等宽字体和 PadLeft 对齐；正文字体缺失时回落到系统等宽字体。
     private static readonly FontFamily MonospaceFont = FontFamily.Parse("Consolas, Courier New, monospace");
+
+    private static bool IsDark => Application.Current?.ActualThemeVariant == ThemeVariant.Dark;
 
     private readonly ItemsControl _lines;
 
@@ -57,6 +64,8 @@ public sealed class DiffViewer : UserControl
         var lines = file.Lines;
         if (lines.Count <= MaxRenderedLines)
         {
+            // 相同引用不会触发 ItemsControl 变更；null 过渡强制重建，以便主题切换后重算行底色。
+            _lines.ItemsSource = null;
             _lines.ItemsSource = lines;
             return;
         }
@@ -75,6 +84,19 @@ public sealed class DiffViewer : UserControl
         _lines.ItemsSource = truncated;
     }
 
+    /// <summary>主题切换后强制重建当前行，使逐行底色按新的 ActualThemeVariant 重算。</summary>
+    public void RefreshForTheme()
+    {
+        // 对当前 ItemsSource 做 null→原引用 过渡：引用不变时也能触发 ItemsControl 重建。
+        if (_lines.ItemsSource is not { } current)
+        {
+            return;
+        }
+
+        _lines.ItemsSource = null;
+        _lines.ItemsSource = current;
+    }
+
     private static Control BuildRow(DiffLine line)
     {
         var oldNumber = line.OldLine?.ToString().PadLeft(LineNumberWidth) ?? new string(' ', LineNumberWidth);
@@ -89,7 +111,7 @@ public sealed class DiffViewer : UserControl
                 Text = text,
                 FontFamily = MonospaceFont,
                 FontSize = 12,
-                Foreground = Brushes.Black,
+                // 不显式设前景：继承主题文本色，深色主题下自动为浅色文字。
                 TextWrapping = TextWrapping.NoWrap,
             },
         };
@@ -104,10 +126,10 @@ public sealed class DiffViewer : UserControl
 
     private static IBrush BackgroundFor(DiffLineKind kind) => kind switch
     {
-        DiffLineKind.Add => AddBackground,
-        DiffLineKind.Remove => RemoveBackground,
-        DiffLineKind.HunkHeader => HunkHeaderBackground,
-        DiffLineKind.Meta => MetaBackground,
+        DiffLineKind.Add => IsDark ? AddDarkBackground : AddLightBackground,
+        DiffLineKind.Remove => IsDark ? RemoveDarkBackground : RemoveLightBackground,
+        DiffLineKind.HunkHeader => IsDark ? HunkDarkBackground : HunkLightBackground,
+        DiffLineKind.Meta => IsDark ? MetaDarkBackground : MetaLightBackground,
         _ => Brushes.Transparent,
     };
 

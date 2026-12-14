@@ -7,10 +7,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>FairiesLocalGui.Avalonia</RootNamespace>
     <AssemblyName>FairiesLocalGui.Avalonia</AssemblyName>
-    <Version>0.1.11</Version>
-    <AssemblyVersion>0.1.11.0</AssemblyVersion>
-    <FileVersion>0.1.11.0</FileVersion>
-    <InformationalVersion>0.1.11</InformationalVersion>
+    <Version>0.1.12</Version>
+    <AssemblyVersion>0.1.12.0</AssemblyVersion>
+    <FileVersion>0.1.12.0</FileVersion>
+    <InformationalVersion>0.1.12</InformationalVersion>
     <Product>Fairies Local GUI</Product>
     <Description>Unofficial local PR pre-review GUI for Fairies</Description>
     <Company>Fairies Local GUI contributors</Company>

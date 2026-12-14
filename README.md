@@ -1,6 +1,6 @@
 # Fairies Local GUI (unofficial)
 
-**Version: 0.1.11**
+**Version: 0.1.12**
 
 **Unofficial** local PR pre-review GUI for [Fairies](https://code.ffmpeg.org/michaelni/Fairies). Not affiliated with or endorsed by michaelni, Fairies, or FFmpeg.
 
@@ -52,7 +52,7 @@ Unofficial; not affiliated with or endorsed by Michael Niedermayer, Fairies, or 
 
 ### Release package
 
-Extract `FairiesLocalGui-v0.1.11-x64.7z`, then run:
+Extract `FairiesLocalGui-v0.1.12-x64.7z`, then run:
 
 ```text
 TEST\fairies-local\gui-avalonia\bin\Release\net11.0\win-x64\FairiesLocalGui.Avalonia.exe

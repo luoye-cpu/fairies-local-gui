@@ -46,6 +46,9 @@ public sealed class UserSettings
 
     /// <summary>界面语言；"en" 为默认（英文），"zh" 为中文。</summary>
     public string? Language { get; set; } = "en";
+
+    /// <summary>界面主题；"System"（跟随系统）/ "Light" / "Dark"。默认跟随系统。</summary>
+    public string? Theme { get; set; } = "System";
     public string? ProjectFactsFile { get; set; }
     public bool DryRun { get; set; } = true;
     public bool SaveApiKey { get; set; } = true;
