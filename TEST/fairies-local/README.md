@@ -19,6 +19,7 @@ diff 做一次 LLM 预审，产出一个 verdict JSON。它适合在正式推送
 | `run-gui.ps1` | GUI 启动器：默认启动正式版 Avalonia GUI；`-Wpf` 启动旧版 WPF GUI；`-Smoke` 冒烟。 |
 | `gui-avalonia/` | **正式 GUI（Avalonia，MIT）**：PR 列表、API 类型/模型/effort、API key、运行与 verdict 展示。 |
 | `gui/` | 旧版 WPF GUI（.NET 11，保留作对照/回退）。 |
+| `AGENT-GUIDE.md` | **其他 agent 使用指南**：`--headless` 参数、模型列表、产物与错误处理。 |
 | `README.md` | 本文件。 |
 
 源码副本在 `../../_research/Fairies`（含本地 `fcntl.py` 兼容 shim）。本目录只放驱动脚本，
