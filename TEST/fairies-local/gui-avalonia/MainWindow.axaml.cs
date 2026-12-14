@@ -134,7 +134,7 @@ public partial class MainWindow : Window
     /// <summary>按当前语言刷新主界面静态文案（不触碰绑定表达式）。</summary>
     private void ApplyLanguage()
     {
-        Title = Loc.T("Fairies 本地预审（Avalonia） v0.1.10");
+        Title = Loc.T("Fairies 本地预审（Avalonia） v0.1.11");
 
         foreach (var visual in this.GetVisualDescendants())
         {

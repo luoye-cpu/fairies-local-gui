@@ -166,7 +166,8 @@ public sealed class BackendService
         string? combineModelSpec,
         IReadOnlyDictionary<string, string> extraEnv,
         Action<string> onLog,
-        CancellationToken ct)
+        CancellationToken ct,
+        int? openaiTimeoutSeconds = null)
     {
         var psi = BuildPsi();
         psi.ArgumentList.Add(LocalReviewEntryScript);
@@ -240,6 +241,13 @@ public sealed class BackendService
         if (stream)
         {
             psi.ArgumentList.Add("--openai-stream");
+        }
+
+        // headless --timeout-seconds：仅在显式给出正数时透传，避免改变 GUI 既有参数序列。
+        if (openaiTimeoutSeconds is > 0)
+        {
+            psi.ArgumentList.Add("--openai-timeout-seconds");
+            psi.ArgumentList.Add(openaiTimeoutSeconds.Value.ToString(CultureInfo.InvariantCulture));
         }
 
         // --model 原样透传，不改写其 effort 后缀；拆分参数沿用同一 baseSpec 与 effort。
