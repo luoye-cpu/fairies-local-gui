@@ -156,6 +156,41 @@ OPENAI_TCP_KEEPALIVE_SOCKET_OPTIONS = [
 ]
 
 
+def _extract_first_json_object(text: str) -> str | None:
+    """Return the first balanced ``{...}`` object in ``text``, or None.
+
+    Models sometimes prefix the JSON verdict with a sentence of prose
+    ("I'll check the supplied changes...").  ``json.loads`` on the whole
+    output then fails even though a valid object follows, so the caller
+    falls back to extracting the object.
+    """
+    start = text.find("{")
+    if start < 0:
+        return None
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(text)):
+        char = text[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:index + 1]
+    return None
+
+
 def openai_file_uploads_supported() -> bool:
     """Whether the configured OpenAI-compatible endpoint has a Files API.
 
@@ -1191,7 +1226,13 @@ class OpenAIReviewer(Reviewer):
             verbose=args.verbose,
         )
         try:
-            parsed = json.loads(raw_text)
+            try:
+                parsed = json.loads(raw_text)
+            except json.JSONDecodeError:
+                candidate = _extract_first_json_object(raw_text)
+                if candidate is None:
+                    raise
+                parsed = json.loads(candidate)
             # Model output at the process boundary: render citation markup
             # into the message only when the shape is plausible; the role
             # validator rejects anything else right after.
