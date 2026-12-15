@@ -477,6 +477,11 @@ def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
     capacity was refused ``MAX_FLEX_REFUSALS`` times. A continuation id
     refused as busy twice is replaced in ``kwargs``.
     """
+    # Jarvis only accepts streaming requests; force streaming so the
+    # non-streaming fallback below cannot turn every retry into a 400.
+    if "jarvis" in str(kwargs.get("model") or "").lower():
+        stream = True
+
     if (stream and not kwargs.get("background")
             and kwargs.get("service_tier") not in STREAM_UNSUPPORTED_TIERS):
         try:
@@ -491,6 +496,10 @@ def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
             )
         except RuntimeError as exc:
             if "response.completed" not in str(exc):
+                raise
+            # Jarvis rejects the non-streaming fallback with 400
+            # stream_required; re-raise so the caller retries streaming.
+            if "jarvis" in str(kwargs.get("model") or "").lower():
                 raise
             # Some providers cap streaming responses well below the time a
             # full review needs. Retrying the same stream just repeats the
