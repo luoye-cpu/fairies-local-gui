@@ -480,7 +480,15 @@ def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
     if (stream and not kwargs.get("background")
             and kwargs.get("service_tier") not in STREAM_UNSUPPORTED_TIERS):
         try:
-            return _create_streaming_response(client, kwargs)
+            # Streaming requests bypass ``client.responses.create``, so wrap
+            # them in the same 5xx retry ladder as non-streaming calls
+            # (Jarvis returns Cloudflare 502s under load).
+            return call_with_rate_limit_retry(
+                lambda: _create_streaming_response(client, kwargs),
+                what=what,
+                verbose=verbose,
+                retry_transient=False,
+            )
         except RuntimeError as exc:
             if "response.completed" not in str(exc):
                 raise
