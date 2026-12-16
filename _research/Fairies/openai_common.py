@@ -47,6 +47,7 @@ import logging
 import re
 import tempfile
 import time
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 from typing import TypeAlias
@@ -151,6 +152,35 @@ def get_rate_limit_delay(exc: RateLimitError, attempt: int) -> float:
     return min(60.0, max(1.0, 2.0 ** attempt))
 
 
+_COOLDOWN_RE = re.compile(
+    r"not asked again before\s+(\d{1,2}):(\d{2})\s*UTC\s*([+-]\d{1,2})",
+    re.IGNORECASE,
+)
+
+
+def _provider_cooldown_seconds(exc: BaseException) -> float | None:
+    """Seconds to wait when the provider tells us not to retry before a time.
+
+    Jarvis/Cloudflare 502s carry ``(overloaded: not asked again before
+    01:07 UTC+8)``; retrying inside that window just burns attempts.
+    """
+    match = _COOLDOWN_RE.search(str(exc))
+    if match is None:
+        return None
+    hour, minute = int(match.group(1)), int(match.group(2))
+    offset_hours = int(match.group(3))
+    tz = timezone(timedelta(hours=offset_hours))
+    now = datetime.now(tz)
+    target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    delta = (target - now).total_seconds()
+    # The message carries a wall-clock time without a date.  A non-positive
+    # delta means the cooldown already elapsed; a delta beyond one hour is
+    # a stale/ambiguous timestamp, not a short "wait a few minutes" hint.
+    if delta <= 0 or delta > 3600:
+        return 0.0
+    return delta + 2.0
+
+
 def call_with_rate_limit_retry(
     func,
     *,
@@ -200,7 +230,8 @@ def call_with_rate_limit_retry(
             last_exc = exc
             if attempt >= DEFAULT_RATE_LIMIT_RETRIES:
                 raise
-            delay = min(60.0, max(1.0, 2.0 ** attempt))
+            cooldown = _provider_cooldown_seconds(exc)
+            delay = cooldown if cooldown is not None else min(60.0, max(1.0, 2.0 ** attempt))
             if verbose:
                 logger.debug(
                     "status=%s code=%s req_id=%s %s error=%s; retrying in %.3fs",
