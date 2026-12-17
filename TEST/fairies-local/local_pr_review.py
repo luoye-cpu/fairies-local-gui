@@ -445,8 +445,8 @@ def ensure_pr_commits(repo: Path, request: dict, forge_url: str, forge_repo: str
     base_ref = str(pr.get("base_ref") or "master")
     url = f"{forge_url.rstrip('/')}/{forge_repo}.git"
     refspecs = [
-        f"{base_ref}:refs/fairies/base-{pr_number}",
-        f"refs/pull/{pr_number}/head:refs/fairies/pr-{pr_number}",
+        f"+{base_ref}:refs/fairies/base-{pr_number}",
+        f"+refs/pull/{pr_number}/head:refs/fairies/pr-{pr_number}",
     ]
 
     def fetch(extra: list[str] | None = None) -> tuple[bool, str]:
@@ -471,7 +471,7 @@ def ensure_pr_commits(repo: Path, request: dict, forge_url: str, forge_repo: str
                 f"仓库：{repo}\nbase：{base_sha}\nhead：{head_sha}\n"
                 f"请确认仓库可访问 {url}，或手动执行：\n"
                 f"  git -C \"{repo}\" fetch --no-tags {url} "
-                f"{base_ref} refs/pull/{pr_number}/head:refs/fairies/pr-{pr_number}\n"
+                f"+{base_ref}:refs/fairies/base-{pr_number} +refs/pull/{pr_number}/head:refs/fairies/pr-{pr_number}\\\\n"
                 f"错误：{detail}"
             )
 
