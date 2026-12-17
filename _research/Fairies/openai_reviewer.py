@@ -1257,7 +1257,18 @@ class OpenAIReviewer(Reviewer):
                 parsed["message"] = render_file_citations_for_markdown(
                     parsed["message"], annotations, file_citation_metadata,
                 )
-            result = self.role.validate(parsed)
+            try:
+                result = self.role.validate(parsed)
+            except SchemaError as exc:
+                # Some providers omit the boolean evidence flags even under
+                # strict schemas; default them and retry validation instead
+                # of discarding an otherwise valid review.
+                if isinstance(parsed, dict) and "head_vs_branch_diff_evidence" in str(exc):
+                    parsed.setdefault("head_vs_branch_diff_evidence", False)
+                    parsed.setdefault("close", False)
+                    result = self.role.validate(parsed)
+                else:
+                    raise
         except (json.JSONDecodeError, SchemaError, RecursionError) as exc:
             # The model returned text that isn't the JSON shape we asked for
             # (OpenAI ``strict`` output is best-effort, not a guarantee).
