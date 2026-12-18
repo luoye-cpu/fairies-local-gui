@@ -820,6 +820,7 @@ def build_response_tools(
     web_search_domains: list[str],
     use_podman_shell: bool = False,
     machines: Sequence[podman_host.ShellHostSpec] = (),
+    use_code_interpreter: bool = True,
 ) -> list[JsonObject]:
     tools: list[JsonObject] = []
     if vector_store_ids:
@@ -842,7 +843,8 @@ def build_response_tools(
     if use_podman_shell:
         tools.append(build_podman_shell_function_tool(machines))
         return tools
-    tools.append({"type": "code_interpreter", "container": {"type": "auto"}})
+    if use_code_interpreter:
+        tools.append({"type": "code_interpreter", "container": {"type": "auto"}})
     return tools
 
 
@@ -851,13 +853,14 @@ def build_response_include(
     vector_store_ids: list[str],
     use_web_search: bool,
     use_podman_shell: bool = False,
+    use_code_interpreter: bool = True,
 ) -> list[str]:
     include: list[str] = []
     # if vector_store_ids:
     #     include.append("file_search_call.results")
     # if use_web_search:
     #     include.append("web_search_call.action.sources")
-    if not use_podman_shell:
+    if not use_podman_shell and use_code_interpreter:
         include.append("code_interpreter_call.outputs")
     return include
 

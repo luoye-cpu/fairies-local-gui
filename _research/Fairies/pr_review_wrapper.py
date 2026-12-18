@@ -1783,6 +1783,9 @@ def main() -> int:
         # pre-check and the main reviewer pass; the only per-stage
         # differences are the developer prompt, user content, schema,
         # model, effort, and max_output_tokens.
+        # Jarvis rejects the code_interpreter tool with 400
+        # "Unsupported tool type: code_interpreter", so skip it there.
+        use_code_interpreter = "jarvis" not in str(args.model).lower()
         tools = build_response_tools(
             vector_store_ids=vector_store_ids,
             file_search_max_num_results=args.file_search_max_num_results,
@@ -1792,11 +1795,13 @@ def main() -> int:
             web_search_domains=args.web_search_domain,
             use_podman_shell=args.podman,
             machines=machines,
+            use_code_interpreter=use_code_interpreter,
         )
         include = build_response_include(
             vector_store_ids=vector_store_ids,
             use_web_search=args.web_search != "off",
             use_podman_shell=args.podman,
+            use_code_interpreter=use_code_interpreter,
         )
 
         review_ctx = ReviewContext(
