@@ -409,9 +409,19 @@ class TierFallbacks:
             {tier_kwarg: kwargs.get(tier_kwarg) for tier_kwarg in TIER_KWARGS})
 
 
+class _ProviderStreamFailed(RuntimeError):
+    """A provider reported ``response.failed``; carries its error code/message."""
+
+
 def _create_streaming_response(client: OpenAI, kwargs: ResponseKwargs, *,
                                attempts: int = 3) -> object:
-    """Run ``responses.stream`` and return its final response.
+    """Run a streaming response and return its final response.
+
+    Uses the raw ``responses.create(stream=True)`` event stream rather
+    than ``responses.stream`` so a ``response.failed`` event can be
+    surfaced with the provider's real ``error.code``/``error.message``
+    instead of the SDK state machine's misleading
+    "response.created before response.failed" RuntimeError.
 
     Events are consumed to keep the stream alive, to let
     ``abort_if_cancelled`` take effect inside the event loop, and to
@@ -425,15 +435,49 @@ def _create_streaming_response(client: OpenAI, kwargs: ResponseKwargs, *,
     last_error: RuntimeError | None = None
     for attempt in range(1, attempts + 1):
         text_parts: list[str] = []
+        final_response: object | None = None
         try:
-            with client.responses.stream(**kwargs) as resp_stream:
-                for event in resp_stream:
+            stream_kwargs = dict(kwargs)
+            stream_kwargs["stream"] = True
+            with client.responses.create(**stream_kwargs) as stream:
+                for event in stream:
                     abort_if_cancelled()
-                    if getattr(event, "type", "") == "response.output_text.delta":
+                    event_type = getattr(event, "type", "")
+                    if event_type == "response.output_text.delta":
                         delta = getattr(event, "delta", None)
                         if isinstance(delta, str):
                             text_parts.append(delta)
-                return resp_stream.get_final_response()
+                    elif event_type == "response.completed":
+                        final_response = getattr(event, "response", None)
+                    elif event_type == "response.failed":
+                        response = getattr(event, "response", None)
+                        error = getattr(response, "error", None) if response is not None else None
+                        code = getattr(error, "code", None) if error is not None else None
+                        message = getattr(error, "message", None) if error is not None else None
+                        raise _ProviderStreamFailed(
+                            "provider returned response.failed "
+                            f"(code={code!r}, message={message!r})"
+                        )
+                    elif event_type == "error":
+                        message = getattr(event, "message", None) or str(event)
+                        raise _ProviderStreamFailed(f"provider stream error: {message}")
+            if final_response is not None:
+                return final_response
+            # No completed event: use accumulated text if it is complete JSON.
+            text = "".join(text_parts)
+            if text.strip():
+                try:
+                    json.loads(text)
+                except (ValueError, TypeError):
+                    pass
+                else:
+                    logger.warning(
+                        "stream ended without response.completed; using %d accumulated chars",
+                        len(text))
+                    return SimpleNamespace(output_text=text, output=[], status="completed")
+            last_error = RuntimeError("stream ended without response.completed")
+        except _ProviderStreamFailed:
+            raise
         except RuntimeError as exc:
             if "response.completed" not in str(exc):
                 raise
