@@ -1785,7 +1785,10 @@ def main() -> int:
         # model, effort, and max_output_tokens.
         # Jarvis rejects the code_interpreter tool with 400
         # "Unsupported tool type: code_interpreter", so skip it there.
-        use_code_interpreter = "jarvis" not in str(args.model).lower()
+        model_lower = str(args.model).lower()
+        use_code_interpreter = not any(
+            marker in model_lower for marker in ("jarvis", "antdigital", "maas-api-ant")
+        )
         tools = build_response_tools(
             vector_store_ids=vector_store_ids,
             file_search_max_num_results=args.file_search_max_num_results,
