@@ -414,6 +414,11 @@ def _fetch_pr_discussion(forge_url: str, forge_repo: str, number: int) -> list:
     return build_discussion(comments, reviews, review_comments)
 
 
+def _looks_like_proxy_failure(detail: str) -> bool:
+    text = (detail or "").lower()
+    return "proxy" in text or "could not connect to server" in text
+
+
 def ensure_pr_commits(repo: Path, request: dict, forge_url: str, forge_repo: str,
                       pr_number: int) -> None:
     """Fetch missing PR base/head objects from Forgejo when possible.
@@ -449,22 +454,53 @@ def ensure_pr_commits(repo: Path, request: dict, forge_url: str, forge_repo: str
         f"+refs/pull/{pr_number}/head:refs/fairies/pr-{pr_number}",
     ]
 
-    def fetch(extra: list[str] | None = None) -> tuple[bool, str]:
-        cmd = [git, "-C", str(repo), "fetch", "--no-tags", url, *(extra or refspecs)]
+    def fetch(extra: list[str] | None = None, *, no_proxy: bool = False,
+              remote: str | None = None) -> tuple[bool, str]:
+        cmd = [git, "-C", str(repo)]
+        if no_proxy:
+            # The global git config routes through 127.0.0.1:10808; when the
+            # proxy cannot reach Forgejo, retry without it (direct access
+            # works on this host).
+            cmd += ["-c", "http.proxy=", "-c", "https.proxy="]
+        target = [remote] if remote else [url]
+        cmd += ["fetch", "--no-tags", *target, *(extra or refspecs)]
         cp = subprocess.run(
             cmd, check=False, text=True, encoding="utf-8",
             errors="replace", capture_output=True,
         )
         return cp.returncode == 0, (cp.stderr or cp.stdout or "").strip()
 
-    ok, detail = fetch()
-    if not ok or not all(has_object(sha) for sha in (base_sha, head_sha)):
+    head_refspec = [f"+refs/pull/{pr_number}/head:refs/fairies/pr-{pr_number}"]
+    base_refspec = [f"+{base_ref}:refs/fairies/base-{pr_number}"]
+    detail = ""
+
+    # The PR head is a small fetch; request it first so a slow direct
+    # connection is not asked to download a whole branch in one go.
+    if not has_object(head_sha):
+        ok, detail = fetch(head_refspec)
+        if not ok and _looks_like_proxy_failure(detail):
+            ok, detail = fetch(head_refspec, no_proxy=True)
+
+    # The base ref may carry a large history: fetch it incrementally via
+    # the configured remote (origin) and fall back to the full URL.
+    if not has_object(base_sha):
+        ok, detail = fetch(base_refspec, remote="origin")
+        if not ok and _looks_like_proxy_failure(detail):
+            ok, detail = fetch(base_refspec, remote="origin", no_proxy=True)
+        if not ok:
+            ok, detail = fetch(base_refspec)
+            if not ok and _looks_like_proxy_failure(detail):
+                ok, detail = fetch(base_refspec, no_proxy=True)
+
+    if not all(has_object(sha) for sha in (base_sha, head_sha)):
         shallow = subprocess.run(
             [git, "-C", str(repo), "rev-parse", "--is-shallow-repository"],
             check=False, text=True, capture_output=True,
         ).stdout.strip().lower() == "true"
         if shallow:
             ok, detail = fetch(["--unshallow", base_ref])
+            if not ok and _looks_like_proxy_failure(detail):
+                ok, detail = fetch(["--unshallow", base_ref], no_proxy=True)
         if not ok or not all(has_object(sha) for sha in (base_sha, head_sha)):
             raise SystemExit(
                 f"本地仓库缺少 PR #{pr_number} 的 base/head 提交，自动 fetch 失败。\n"
