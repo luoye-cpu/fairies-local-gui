@@ -1082,8 +1082,8 @@ public partial class MainWindow : Window
         }
 
         var state = StateCombo.SelectedItem as string ?? "open";
-        // WIP 页签与下拉协同：WIP 下拉始终只显示 WIP；open 下拉时由页签决定。
-        var wantWip = state == "WIP" || (state == "open" && PrTabs.SelectedIndex == 1);
+        // 状态统一由下拉决定：open 显示非 WIP，WIP 只显示 WIP，all/closed 不过滤。
+        var wantWip = state == "WIP";
         var filtered = state is "all" or "closed"
             ? _allPrs.ToList()
             : _allPrs.Where(p => IsWip(p) == wantWip).ToList();
@@ -1095,13 +1095,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private void PrTabs_SelectionChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (_settingsLoaded)
-        {
-            ApplyPrFilter();
-        }
-    }
 
     private void PrGrid_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
@@ -2495,7 +2488,26 @@ public partial class MainWindow : Window
         {
             var json = JsonUtil.TryExtract(stdout, '{');
             var target = Path.Combine(pr.OutputDir, "verdict.json");
-            File.WriteAllText(target, ((json ?? stdout).Trim()) + Environment.NewLine, new UTF8Encoding(false));
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                // A failed run often has no JSON at all.  Writing the raw
+                // (possibly empty) output leaves a 2-byte verdict.json that
+                // the list renders as PARSE_ERR; record an explicit
+                // no-verdict result with the error tail instead.
+                var message = (stdout ?? string.Empty).Trim();
+                if (message.Length > 4000)
+                {
+                    message = message[^4000..];
+                }
+
+                var payload = "{\"classification\":\"reply_no_verdict\",\"message\":"
+                    + JsonSerializer.Serialize(message) + "}";
+                File.WriteAllText(target, payload + Environment.NewLine, new UTF8Encoding(false));
+                LogFor(pr, Loc.T("已保存无结论 verdict：") + target);
+                return;
+            }
+
+            File.WriteAllText(target, json.Trim() + Environment.NewLine, new UTF8Encoding(false));
             LogFor(pr, Loc.T("已保存 verdict：") + target);
         }
         catch (Exception ex)
