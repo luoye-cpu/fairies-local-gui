@@ -101,8 +101,11 @@ public static class QualityResolver
 
     public static QualityProfile ResolveQuality(ModelInfo? model)
     {
-        var maxOutputTokens = model?.MaxOutputTokens ?? DefaultMaxOutputTokens;
         var contextTokens = model?.ContextLength ?? DefaultContextTokens;
+        // A stale /v1/models snapshot can omit max_output_tokens.  Deriving it
+        // from the context window is safer than the old 40k fallback, which
+        // let reasoning consume the whole budget and return an empty reply.
+        var maxOutputTokens = model?.MaxOutputTokens ?? DeriveMaxOutputTokens(contextTokens);
 
         // long 运算避免溢出：context*4/2 即 2 倍上下文（字节口径），封顶 4MB。
         var maxBundleBytes = Math.Min(contextTokens * 4 / 2, MaxBundleCapBytes);
@@ -126,6 +129,15 @@ public static class QualityResolver
             WebSearch = DefaultWebSearch,
             TopP = null,
         };
+    }
+
+    /// <summary>模型列表未给出 max_output_tokens 时，按上下文窗口推一个安全的输出预算。</summary>
+    private static long DeriveMaxOutputTokens(long contextTokens)
+    {
+        // Half the context, clamped to [32k, 128k]: large enough that
+        // reasoning cannot starve the answer, small enough to avoid absurd
+        // output requests for models whose real limit is unknown.
+        return Math.Clamp(contextTokens / 2, 32_768, 128_000);
     }
 
     /// <summary>按 max&gt;xhigh&gt;high&gt;medium&gt;low&gt;minimal&gt;off&gt;none 取最高档；空列表/未知档位回退 max（禁止降低模型能力）。</summary>
