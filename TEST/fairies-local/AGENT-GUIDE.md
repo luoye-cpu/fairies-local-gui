@@ -20,7 +20,7 @@
 | Item | Value |
 |---|---|
 | Workspace | `C:\PLAN\3FUI` |
-| FFmpeg worktree (`--repo`) | `C:\PLAN\3FUI\t\sato-api\ffmpeg` (**must have a remote**; do not use lane repos without a remote, e.g. `30-lanes/iamf-review-integration-20261205`) |
+| FFmpeg worktree (`--repo`) | `C:\PLAN\3FUI\t\motionphoto-demuxer-20261129\src` (healthy, upstream=code.ffmpeg.org) |
 | GUI EXE (headless) | `C:\PLAN\3FUI\TEST\fairies-local\gui-avalonia\bin\Release\net11.0\win-x64\FairiesLocalGui.Avalonia.exe` |
 | Python venv | `C:\PLAN\3FUI\t\fairies-local\venv\Scripts\python.exe` |
 | magpie gateway | `http://127.0.0.1:7777/v1` (key = `lanKey` in `~/.config/magpie/settings.json`) |
@@ -65,7 +65,7 @@ $cfg = Get-Content "$env:USERPROFILE\.config\magpie\settings.json" -Raw | Conver
 $env:OPENAI_API_KEY = $cfg.lanKey
 $outDir = "$ws\t\fairies-local\reviews\agent-pr26516"
 
-& $exe --headless --repo "$ws\t\sato-api\ffmpeg" --pr 26516 --author luoye-cpu `
+& $exe --headless --repo "$ws\t\motionphoto-demuxer-20261129\src" --pr 26516 --author luoye-cpu `
   --model 'responses:raccoon/sn-deepseek-v4-1-flash-1017' `
   --api-kind Responses --base-url 'http://127.0.0.1:7777/v1' --api-key-env OPENAI_API_KEY `
   --out $outDir
@@ -126,7 +126,7 @@ Get-Content "$outDir\result.json" -Raw
 ### 2.5 dry-run (no model calls)
 
 ```powershell
-& $exe --headless --dry-run --repo "$ws\t\sato-api\ffmpeg" --pr 26516 `
+& $exe --headless --dry-run --repo "$ws\t\motionphoto-demuxer-20261129\src" --pr 26516 `
   --model 'responses:raccoon/sn-deepseek-v4-1-flash-1017' --out "$ws\t\fairies-local\reviews\agent-dry"
 ```
 
@@ -145,7 +145,7 @@ Writes `request.json` + `result.json(status=dry_run)` only; exits 0.
 Use this when the EXE is an old version without headless, or when full control is needed:
 
 ```powershell
-$ws='C:\PLAN\3FUI'; $py="$ws\t\fairies-local\venv\Scripts\python.exe"; $repo="$ws\t\sato-api\ffmpeg"
+$ws='C:\PLAN\3FUI'; $py="$ws\t\fairies-local\venv\Scripts\python.exe"; $repo="$ws\t\motionphoto-demuxer-20261129\src"
 $outDir="$ws\t\fairies-local\reviews\agent-$(Get-Date -Format yyyyMMdd-HHmmss)-pr26516"; New-Item -ItemType Directory -Force $outDir | Out-Null
 & $py "$ws\TEST\fairies-local\local_pr_review.py" --repo $repo --pr 26516 --author luoye-cpu --output "$outDir\request.json"
 $cfg = Get-Content "$env:USERPROFILE\.config\magpie\settings.json" -Raw | ConvertFrom-Json
@@ -164,7 +164,7 @@ The verdict JSON is printed to stdout; extract the first balanced `{...}` object
 ## 4. GUI (manual)
 
 1. Start: `pwsh -File TEST\fairies-local\run-gui.ps1` (or `-Exe`).
-2. Right panel: API kind → Base URL → Key → refresh models → select model (Effort optional, defaults to highest) → RepoPath (`t\sato-api\ffmpeg`) → Author → state.
+2. Right panel: API kind → Base URL → Key → refresh models → select model (Effort optional, defaults to highest) → RepoPath (GUI 设置里已改为 `t\motionphoto-demuxer-20261129\src`) → Author → state.
 3. Tick PRs → Start review / Batch review; `ForceReview` is checked by default; segmentation is on by default.
 4. Results: double-click a PR to see verdict / review.log; outputs go to `reviews\gui-*`.
 
@@ -215,7 +215,7 @@ Segment failures: all failed → `reply_no_verdict`; some failed → `partial` +
 
 ## 8. Safety Checklist
 
-- [ ] `--repo` = `C:\PLAN\3FUI\t\sato-api\ffmpeg` (with a remote)
+- [ ] `--repo` = `C:\PLAN\3FUI\t\motionphoto-demuxer-20261129\src` (with a remote)
 - [ ] `/v1/models` reachable and the selected model exists
 - [ ] Do not overwrite the user's running Release EXE (ask first if the GUI is open)
 - [ ] Do not kill the user's GUI process
