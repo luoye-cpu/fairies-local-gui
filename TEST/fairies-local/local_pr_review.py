@@ -414,11 +414,6 @@ def _fetch_pr_discussion(forge_url: str, forge_repo: str, number: int) -> list:
     return build_discussion(comments, reviews, review_comments)
 
 
-def _looks_like_proxy_failure(detail: str) -> bool:
-    text = (detail or "").lower()
-    return "proxy" in text or "could not connect to server" in text
-
-
 def ensure_pr_commits(repo: Path, request: dict, forge_url: str, forge_repo: str,
                       pr_number: int) -> None:
     """Fetch missing PR base/head objects from Forgejo when possible.
@@ -454,21 +449,66 @@ def ensure_pr_commits(repo: Path, request: dict, forge_url: str, forge_repo: str
         f"+refs/pull/{pr_number}/head:refs/fairies/pr-{pr_number}",
     ]
 
-    def fetch(extra: list[str] | None = None, *, no_proxy: bool = False,
-              remote: str | None = None) -> tuple[bool, str]:
-        cmd = [git, "-C", str(repo)]
+    def fetch_once(extra: list[str] | None = None, *, no_proxy: bool = False,
+                   remote: str | None = None) -> tuple[bool, str]:
+        cmd = [
+            git, "-C", str(repo),
+            # core.fsmonitor=false: the checkout carries worktree-specific
+            # fsmonitor daemons whose IPC socket can be stale; every git
+            # command then prints fsmonitor_ipc__send_query errors.
+            "-c", "core.fsmonitor=false",
+        ]
         if no_proxy:
             # The global git config routes through 127.0.0.1:10808; when the
             # proxy cannot reach Forgejo, retry without it (direct access
             # works on this host).
             cmd += ["-c", "http.proxy=", "-c", "https.proxy="]
         target = [remote] if remote else [url]
-        cmd += ["fetch", "--no-tags", *target, *(extra or refspecs)]
+        # --no-write-fetch-head: do not touch <gitdir>/FETCH_HEAD.  Reviews
+        # run while the user may be committing/reviewing in the same
+        # worktree; writing FETCH_HEAD then fails with "Permission denied"
+        # on Windows, even though the refs themselves update fine.
+        cmd += ["fetch", "--no-tags", "--no-write-fetch-head",
+                *target, *(extra or refspecs)]
         cp = subprocess.run(
             cmd, check=False, text=True, encoding="utf-8",
             errors="replace", capture_output=True,
         )
         return cp.returncode == 0, (cp.stderr or cp.stdout or "").strip()
+
+    def fetch(extra: list[str] | None = None, *,
+              remote: str | None = None) -> tuple[bool, str]:
+        """Fetch via proxy, then direct, retrying transient lock failures.
+
+        The direct fallback runs after ANY failure (not only text-matched
+        proxy errors): the proxy drops TLS connections ("unexpected eof")
+        as well, and both paths can transiently fail while another git
+        process holds a lock in the same repo.
+        """
+        detail = ""
+        for attempt in range(3):
+            for no_proxy in (False, True):
+                ok, detail = fetch_once(extra, no_proxy=no_proxy, remote=remote)
+                if ok:
+                    return True, detail
+            if attempt < 2:
+                time.sleep(1.5 * (attempt + 1))
+        return False, detail
+
+    def configured_forge_remote() -> str | None:
+        """A configured remote whose URL is exactly the forge repo URL."""
+        target = url.rstrip("/").lower()
+        cp = subprocess.run(
+            [git, "-C", str(repo), "remote", "-v"],
+            check=False, text=True, encoding="utf-8", errors="replace",
+            capture_output=True,
+        )
+        for line in (cp.stdout or "").splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and "(fetch)" in line:
+                if parts[1].rstrip("/").lower() == target:
+                    return parts[0]
+        return None
 
     head_refspec = [f"+refs/pull/{pr_number}/head:refs/fairies/pr-{pr_number}"]
     base_refspec = [f"+{base_ref}:refs/fairies/base-{pr_number}"]
@@ -478,19 +518,17 @@ def ensure_pr_commits(repo: Path, request: dict, forge_url: str, forge_repo: str
     # connection is not asked to download a whole branch in one go.
     if not has_object(head_sha):
         ok, detail = fetch(head_refspec)
-        if not ok and _looks_like_proxy_failure(detail):
-            ok, detail = fetch(head_refspec, no_proxy=True)
 
-    # The base ref may carry a large history: fetch it incrementally via
-    # the configured remote (origin) and fall back to the full URL.
+    # The base ref may carry a large history: prefer a configured remote
+    # (incremental fetch), fall back to the full URL.  Dead local-path
+    # remotes (e.g. an old clone path) are skipped by the host check.
     if not has_object(base_sha):
-        ok, detail = fetch(base_refspec, remote="origin")
-        if not ok and _looks_like_proxy_failure(detail):
-            ok, detail = fetch(base_refspec, remote="origin", no_proxy=True)
+        remote = configured_forge_remote()
+        ok, detail = (False, "")
+        if remote:
+            ok, detail = fetch(base_refspec, remote=remote)
         if not ok:
             ok, detail = fetch(base_refspec)
-            if not ok and _looks_like_proxy_failure(detail):
-                ok, detail = fetch(base_refspec, no_proxy=True)
 
     if not all(has_object(sha) for sha in (base_sha, head_sha)):
         shallow = subprocess.run(
@@ -499,15 +537,13 @@ def ensure_pr_commits(repo: Path, request: dict, forge_url: str, forge_repo: str
         ).stdout.strip().lower() == "true"
         if shallow:
             ok, detail = fetch(["--unshallow", base_ref])
-            if not ok and _looks_like_proxy_failure(detail):
-                ok, detail = fetch(["--unshallow", base_ref], no_proxy=True)
         if not ok or not all(has_object(sha) for sha in (base_sha, head_sha)):
             raise SystemExit(
                 f"本地仓库缺少 PR #{pr_number} 的 base/head 提交，自动 fetch 失败。\n"
                 f"仓库：{repo}\nbase：{base_sha}\nhead：{head_sha}\n"
                 f"请确认仓库可访问 {url}，或手动执行：\n"
                 f"  git -C \"{repo}\" fetch --no-tags {url} "
-                f"+{base_ref}:refs/fairies/base-{pr_number} +refs/pull/{pr_number}/head:refs/fairies/pr-{pr_number}\\\\n"
+                f"+{base_ref}:refs/fairies/base-{pr_number} +refs/pull/{pr_number}/head:refs/fairies/pr-{pr_number}\n"
                 f"错误：{detail}"
             )
 
