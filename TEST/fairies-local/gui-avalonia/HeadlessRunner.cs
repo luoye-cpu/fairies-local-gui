@@ -40,6 +40,19 @@ public static class HeadlessRunner
             return 0;
         }
 
+        if (options.ListModels || options.Check)
+        {
+            // --list-models / --check 是轻量运维入口：不要求 --repo/--pr/--model。
+            var svc = new BackendService();
+            var keyEnv = options.ApiKeyEnv ?? DefaultKeyEnv(options.ApiKind);
+            var key = !string.IsNullOrEmpty(options.ApiKey)
+                ? options.ApiKey
+                : Environment.GetEnvironmentVariable(keyEnv);
+            return options.ListModels
+                ? await RunListModelsAsync(svc, options, keyEnv, key)
+                : await RunCheckAsync(svc, options, keyEnv, key);
+        }
+
         string? outDir = null;
         try
         {
@@ -329,6 +342,104 @@ public static class HeadlessRunner
             return 5;
         }
     }
+
+    private static async Task<int> RunListModelsAsync(
+        BackendService service, HeadlessOptions o, string? keyEnv, string? key)
+    {
+        try
+        {
+            var models = await service.FetchModelsAsync(
+                PrefixFor(o.ApiKind), o.BaseUrl, key, keyEnv ?? DefaultKeyEnv(o.ApiKind),
+                CancellationToken.None);
+            var payload = new
+            {
+                provider = PrefixFor(o.ApiKind),
+                baseUrl = o.BaseUrl,
+                count = models.Count,
+                models = models.OrderBy(m => m.Id, StringComparer.OrdinalIgnoreCase).Select(m => new
+                {
+                    m.Id,
+                    m.DisplayName,
+                    m.ContextLength,
+                    m.MaxOutputTokens,
+                    m.ReasoningLevels,
+                }).ToArray(),
+            };
+            Console.WriteLine(JsonSerializer.Serialize(payload, JsonOpts));
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new { error = ex.Message }, JsonOpts));
+            return 4;
+        }
+    }
+
+    private static async Task<int> RunCheckAsync(
+        BackendService service, HeadlessOptions o, string? keyEnv, string? key)
+    {
+        var checks = new List<object>();
+        var ok = true;
+        List<ModelInfo> models = new();
+
+        try
+        {
+            models = await service.FetchModelsAsync(
+                PrefixFor(o.ApiKind), o.BaseUrl, key, keyEnv ?? DefaultKeyEnv(o.ApiKind),
+                CancellationToken.None);
+            checks.Add(new { name = "gateway", ok = true, detail = $"{o.BaseUrl} → {models.Count} 个模型" });
+        }
+        catch (Exception ex)
+        {
+            ok = false;
+            checks.Add(new { name = "gateway", ok = false, detail = ex.Message });
+        }
+
+        if (!string.IsNullOrWhiteSpace(o.Repo))
+        {
+            var (repoOk, repoDetail) = service.CheckRepo(o.Repo);
+            if (!repoOk)
+            {
+                ok = false;
+            }
+
+            checks.Add(new { name = "repo", ok = repoOk, detail = repoDetail });
+        }
+
+        var venvOk = File.Exists(service.PythonPath);
+        if (!venvOk)
+        {
+            ok = false;
+        }
+
+        checks.Add(new { name = "venv", ok = venvOk, detail = venvOk ? service.PythonPath : "venv python 不存在" });
+
+        if (!string.IsNullOrWhiteSpace(o.Model))
+        {
+            var parsed = ParseModelSpec(o.Model, o.ApiKind);
+            var found = models.FirstOrDefault(m =>
+                string.Equals(m.Id, parsed.ModelId, StringComparison.OrdinalIgnoreCase));
+            if (found == null)
+            {
+                ok = false;
+            }
+
+            checks.Add(new
+            {
+                name = "model",
+                ok = found != null,
+                detail = found != null
+                    ? $"{parsed.ModelId} 在 /models 列表中"
+                    : $"{parsed.ModelId} 不在 /models 列表中",
+            });
+        }
+
+        var payload = new { status = ok ? "ok" : "error", checks };
+        Console.WriteLine(JsonSerializer.Serialize(payload, JsonOpts));
+        return ok ? 0 : 4;
+    }
+
+    private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
     private static void Validate(HeadlessOptions o)
     {
@@ -627,7 +738,7 @@ public static class HeadlessRunner
         var boolFlags = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "--headless", "--segment", "--no-segment", "--force-review", "--no-force-review",
-            "--stream", "--no-stream", "--dry-run",
+            "--stream", "--no-stream", "--dry-run", "--list-models", "--check",
         };
 
         var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -635,7 +746,8 @@ public static class HeadlessRunner
             "--headless", "--repo", "--pr", "--author", "--forge-repo", "--model", "--effort",
             "--api-kind", "--base-url", "--api-key-env", "--api-key", "--out", "--segment",
             "--no-segment", "--segment-bytes", "--segment-files", "--force-review", "--no-force-review",
-            "--service-tier", "--stream", "--no-stream", "--dry-run", "--timeout-seconds", "--help", "-h",
+            "--service-tier", "--stream", "--no-stream", "--dry-run", "--timeout-seconds", "--list-models",
+            "--check", "--help", "-h",
         };
 
         for (var i = 0; i < args.Length; i++)
@@ -726,6 +838,8 @@ public static class HeadlessRunner
             ServiceTier = GetString(values, "--service-tier", "default"),
             Stream = !flags.Contains("--no-stream"),
             DryRun = flags.Contains("--dry-run"),
+            ListModels = flags.Contains("--list-models"),
+            Check = flags.Contains("--check"),
             TimeoutSeconds = GetIntOpt(values, "--timeout-seconds"),
         };
     }
@@ -787,6 +901,8 @@ public static class HeadlessRunner
         public string ServiceTier { get; init; } = "default";
         public bool Stream { get; init; } = true;
         public bool DryRun { get; init; }
+        public bool ListModels { get; init; }
+        public bool Check { get; init; }
         public int? TimeoutSeconds { get; init; }
     }
 
@@ -829,6 +945,8 @@ Fairies Local GUI --headless（不显示窗口，直接对指定 PR 做本地审
   --no-stream                   关闭流式输出
   --dry-run                     只生成 request.json（不调用审查 API）
   --timeout-seconds <n>         传给 --openai-timeout-seconds
+  --list-models                拉取 provider 模型列表（JSON 输出；不需要 --repo/--pr）
+  --check                      体检网关/仓库/venv/模型（JSON 输出，配合 --repo/--model）
   --help, -h                    显示本帮助
 
 输出：

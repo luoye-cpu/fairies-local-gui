@@ -11,7 +11,7 @@ description: 用 Fairies 本地预审 GUI 的 headless 模式审查 FFmpeg PR �
 ## 关键事实（先读）
 
 - 入口 EXE：`C:\PLAN\3FUI\TEST\fairies-local\gui-avalonia\bin\Release\net11.0\win-x64\FairiesLocalGui.Avalonia.exe`（`--headless`，无窗口，机器可读结果）
-- 仓库（`--repo`）：**用 `C:\PLAN\3FUI\t\motionphoto-demuxer-20261129\src`**（健康、带 upstream、含 PR #26446 系列对象）。
+- 仓库（`--repo`）：**用 `C:\PLAN\3FUI\t\fairies-local\review-repo`**（健康、带 upstream、含 PR #26446 系列对象）。
   `t\sato-api\ffmpeg` 是坏的（悬空 worktree 指针），禁用。
 - 网关：`http://127.0.0.1:7777/v1`，key 在 `~/.config/magpie/settings.json` 的 `lanKey`（绝不打印/落盘到结果文件）。
 - 模型列表唯一可信来源：`GET http://127.0.0.1:7777/v1/models`（约 26 个，`provider/model` 形式）。
@@ -20,6 +20,7 @@ description: 用 Fairies 本地预审 GUI 的 headless 模式审查 FFmpeg PR �
   退出码 0=ok/dry_run，2=partial，3=no_verdict，4=配置错误，5=运行时错误。
 
 ## 流程
+（EXE 现已支持 `--list-models` / `--check` 子命令，可替代下述手工步骤 1 与故障预检。）
 
 ### 0. 确定参数
 
@@ -42,7 +43,7 @@ $models.data | ForEach-Object { $_.id }
 驱动的自动 fetch 走全局代理，对本机网关常失败。先手动直连补对象：
 
 ```powershell
-$repo = "C:\PLAN\3FUI\t\motionphoto-demuxer-20261129\src"
+$repo = "C:\PLAN\3FUI\t\fairies-local\review-repo"
 git -C $repo -c http.proxy= -c https.proxy= fetch --no-tags `
   https://code.ffmpeg.org/FFmpeg/FFmpeg.git +master:refs/fairies/base-<PR号> +refs/pull/<PR号>/head:refs/fairies/pr-<PR号>
 ```
@@ -80,9 +81,10 @@ partial/no_verdict 时给出 `failedSegments` 与 result.json 的 error 原文�
 |---|---|
 | exit 4「缺少 base/head 提交，自动 fetch 失败」 | 重做第 2 步（直连 fetch）；master 又前进了，base sha 变了属正常，重 fetch 即可 |
 | `gitfile does not point to a valid repository` | `--repo` 用了坏仓库（如 sato-api），换健康仓库 |
+| 401「无效的令牌」 | 上游 provider 凭据失效；换模型或让用户更新 magpie provider 凭据，不要重试 |
 | 408 / 429 / 空回复 | 换模型（参考 AGENT-GUIDE.md §6），不要死循环重试 |
 | verdict 为 `reply_no_verdict` | 分段全失败；查 `seg-XX/stdout.log` |
 
 ## 更多细节
 
-完整参数表、模型历史成绩、Direct CLI 兜底路径：`TEST/fairies-local/AGENT-GUIDE.md`（本仓库内）。
+完整参数表、模型历史成绩、Direct CLI 兜底路径：`C:\PLAN\3FUI\TEST\fairies-local\AGENT-GUIDE.md`。

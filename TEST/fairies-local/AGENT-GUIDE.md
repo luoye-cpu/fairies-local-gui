@@ -20,18 +20,45 @@
 | Item | Value |
 |---|---|
 | Workspace | `C:\PLAN\3FUI` |
-| FFmpeg worktree (`--repo`) | `C:\PLAN\3FUI\t\motionphoto-demuxer-20261129\src` (healthy, upstream=code.ffmpeg.org) |
+| FFmpeg worktree (`--repo`) | `C:\PLAN\3FUI\t\fairies-local\review-repo` (healthy, upstream=code.ffmpeg.org) |
 | GUI EXE (headless) | `C:\PLAN\3FUI\TEST\fairies-local\gui-avalonia\bin\Release\net11.0\win-x64\FairiesLocalGui.Avalonia.exe` |
 | Python venv | `C:\PLAN\3FUI\t\fairies-local\venv\Scripts\python.exe` |
 | magpie gateway | `http://127.0.0.1:7777/v1` (key = `lanKey` in `~/.config/magpie/settings.json`) |
 | Review outputs | `<out>/` (default `t\fairies-local\reviews\headless-yyyyMMdd-HHmmss-prN`) |
 
-### 1.1 Model List (2026-12-15 snapshot, 19 models)
+### 1.1 Model List (2026-12-25 snapshot, generated from live /v1/models + usage history)
+> **Models change frequently; this table is a snapshot only.** The live source of truth is
+> `GET http://127.0.0.1:7777/v1/models`（或 `FairiesLocalGui.Avalonia.exe --list-models`）。
+> History column = FairiesLocalGui calls in magpie usage.jsonl (ok = HTTP 200 且有输出)。
 
-> **Models are added/removed/changed; this table is only a 2026-12-15 snapshot and is not a recommendation.** The live source of truth is `http://127.0.0.1:7777/v1/models`. Historical providers such as `dumate/*`, `croli/*`, `tabbit/*` are no longer in the current list; the "history" column only records past Fairies call outcomes and does not reflect current model status. `--model` takes `provider/model` (the `--api-kind` adds the protocol prefix; `responses:provider/model` also works). Effort defaults to the model's highest tier; `--effort` overrides.
-
-| Model ID | context | max_out | effort levels | Fairies history (as of 2026-12-14) |
+| Model ID | context | max_out | effort levels | Fairies history (as of 2026-12-25) |
 |---|---|---|---|---|
+| `autoclaw-cn/zai_auto` | 500000 | 131072 | low/max/high | 31/33 |
+| `trae-cn/deepseek-v4.1-flash-1214-max` | 500000 | 64000 | low/high/xhigh/max | 11/23 |
+| `amd-cloud/DeepSeek-V4.1-Flash` | 500000 | 16384 | none/low/high/max | 6/6 |
+| `eazydata/deepseek-v4.1-flash-1214` | 128000 | 32768 | low/high/max | 4/6 |
+| `api-2/gpt-6.3-astra` | 500000 | 128000 | low/medium/high/xhigh/max | 0/8 |
+| `arcabox/gpt-6.1-sol` | 500000 | 128000 | low/medium/high/xhigh/max | 无记录 |
+| `arcabox/gpt-6.2-sol` | 500000 | 128000 | low/medium/high/xhigh/max | 无记录 |
+| `atomcode/glm5.3-flash` | 500000 | 32768 | low/high | 无记录 |
+| `codearts/deepseek-v4.1-flash-1017` | 500000 | 65536 | none/low/medium/high/xhigh/max | 无记录 |
+| `eazydata/GPT-6.2 sol` | 500000 | 128000 | low/medium/high/xhigh/max | 无记录 |
+| `eazydata/gpt-6.2-sol` | 128000 | 32768 | low/medium/high/xhigh/max | 无记录 |
+| `freegg/gpt-6.1-sol` | 500000 | 128000 | low/medium/high/xhigh/max | 0/62 |
+| `keyruo/gpt-6.3-astra` | 500000 | 128000 | low/medium/high/xhigh/max | 无记录 |
+| `loomy/deepseek-v4.1-flash-1214` | 500000 | 393216 | low/high/max | 无记录 |
+| `nvidia/moonshotai/kimi-k3.1-pro` | 500000 | 65536 | low/high/max | 0/156 |
+| `nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b` | 500000 | 131072 | none/low/high | 无记录 |
+| `nvidia/z-ai/glm-5.3-flash` | 500000 | 131072 | low/high/max | 无记录 |
+| `officeace/glm-5.3-flash` | 500000 | 128000 | low/high/max | 无记录 |
+| `openrouter/nvidia/nemotron-3.5-lightning:free` | 500000 | 65536 | （空，回退 max） | 无记录 |
+| `openrouter/nvidia/nemotron-3.5-super-vl:free` | 500000 | 131072 | （空，回退 max） | 无记录 |
+| `openrouter/z-ai/glm-5.3:free` | 500000 | 131072 | low/high/max | 无记录 |
+| `sensenova-token-plan/sensenova-6.9-flash` | 500000 | 393216 | none/low/high/max | 无记录 |
+| `trae-cn/glm-5.3-flash-max` | 500000 | 64000 | low/high/xhigh/max | 无记录 |
+| `wps-lingxi/deepseek-v4.1-flash-1214` | 500000 | 393216 | low/high/max | 无记录 |
+
+---|---|---|---|---|
 | `atomcode/glm5.3-flash` | 500k | 32,768 | low/high | 51/51 success |
 | `autoclaw-cn/zai_auto` | 500k | 131,072 | low/high/max | 74/74 success |
 | `doubao-work/deepseek-v4.1-flash` | 256k | 32,768 | low/medium/high/xhigh/max | no record |
@@ -65,7 +92,7 @@ $cfg = Get-Content "$env:USERPROFILE\.config\magpie\settings.json" -Raw | Conver
 $env:OPENAI_API_KEY = $cfg.lanKey
 $outDir = "$ws\t\fairies-local\reviews\agent-pr26516"
 
-& $exe --headless --repo "$ws\t\motionphoto-demuxer-20261129\src" --pr 26516 --author luoye-cpu `
+& $exe --headless --repo "$ws\t\fairies-local\review-repo" --pr 26516 --author luoye-cpu `
   --model 'responses:raccoon/sn-deepseek-v4-1-flash-1017' `
   --api-kind Responses --base-url 'http://127.0.0.1:7777/v1' --api-key-env OPENAI_API_KEY `
   --out $outDir
@@ -126,7 +153,7 @@ Get-Content "$outDir\result.json" -Raw
 ### 2.5 dry-run (no model calls)
 
 ```powershell
-& $exe --headless --dry-run --repo "$ws\t\motionphoto-demuxer-20261129\src" --pr 26516 `
+& $exe --headless --dry-run --repo "$ws\t\fairies-local\review-repo" --pr 26516 `
   --model 'responses:raccoon/sn-deepseek-v4-1-flash-1017' --out "$ws\t\fairies-local\reviews\agent-dry"
 ```
 
@@ -145,7 +172,7 @@ Writes `request.json` + `result.json(status=dry_run)` only; exits 0.
 Use this when the EXE is an old version without headless, or when full control is needed:
 
 ```powershell
-$ws='C:\PLAN\3FUI'; $py="$ws\t\fairies-local\venv\Scripts\python.exe"; $repo="$ws\t\motionphoto-demuxer-20261129\src"
+$ws='C:\PLAN\3FUI'; $py="$ws\t\fairies-local\venv\Scripts\python.exe"; $repo="$ws\t\fairies-local\review-repo"
 $outDir="$ws\t\fairies-local\reviews\agent-$(Get-Date -Format yyyyMMdd-HHmmss)-pr26516"; New-Item -ItemType Directory -Force $outDir | Out-Null
 & $py "$ws\TEST\fairies-local\local_pr_review.py" --repo $repo --pr 26516 --author luoye-cpu --output "$outDir\request.json"
 $cfg = Get-Content "$env:USERPROFILE\.config\magpie\settings.json" -Raw | ConvertFrom-Json
@@ -164,7 +191,7 @@ The verdict JSON is printed to stdout; extract the first balanced `{...}` object
 ## 4. GUI (manual)
 
 1. Start: `pwsh -File TEST\fairies-local\run-gui.ps1` (or `-Exe`).
-2. Right panel: API kind → Base URL → Key → refresh models → select model (Effort optional, defaults to highest) → RepoPath (GUI 设置里已改为 `t\motionphoto-demuxer-20261129\src`) → Author → state.
+2. Right panel: API kind → Base URL → Key → refresh models → select model (Effort optional, defaults to highest) → RepoPath (GUI 设置里已改为 `t\fairies-local\review-repo`) → Author → state.
 3. Tick PRs → Start review / Batch review; `ForceReview` is checked by default; segmentation is on by default.
 4. Results: double-click a PR to see verdict / review.log; outputs go to `reviews\gui-*`.
 
@@ -197,6 +224,7 @@ Segment failures: all failed → `reply_no_verdict`; some failed → `partial` +
 | `408 响应超时，请重试` (loomy, 600s) | gateway saw no response for 600s | switch provider / reduce input size |
 | `403 banned` / `403 premium only` | croli/tabbit account permissions | switch provider |
 | `SchemaError: missing classification` | output does not match schema | retry; switch model if persistent |
+| `401 无效的令牌` (e.g. freegg) | upstream provider token invalid; switch model or refresh the provider credential in magpie — do not retry |
 | `an empty reply ... spent on reasoning` | reasoning consumed the output budget | use the model's `max_output_tokens` capability; or lower effort temporarily |
 | `{"cmd": ...}` tool-call hallucination | model treats the prompt as a tool call | retry; switch model |
 
@@ -208,14 +236,15 @@ Segment failures: all failed → `reply_no_verdict`; some failed → `partial` +
 |---|---|
 | `--headless` review mode | **Implemented (v0.1.11)**: `--repo/--pr/--model/--effort/--api-kind/--base-url/--api-key-env/--out/--no-segment/--dry-run/--timeout-seconds`, writes verdict.json + result.json, exit codes 0/2/3/4/5 |
 | `--check` (gateway/repo/venv/model health check) | TODO (P1) |
-| `--list-models` (dump /v1/models JSON) | TODO (P1); currently use `Invoke-RestMethod http://127.0.0.1:7777/v1/models` |
+| `--list-models` (dump /v1/models JSON) | **Implemented** — prints {provider, baseUrl, count, models:[{id, displayName, contextLength, maxOutputTokens, reasoningLevels}]} |
+| `--check` (gateway/repo/venv/model health check) | **Implemented** — prints {status, checks:[{name, ok, detail}]}; exit 0 all-ok / 4 otherwise |
 | `--json-events` (JSONL progress) | TODO (P2) |
 
 ---
 
 ## 8. Safety Checklist
 
-- [ ] `--repo` = `C:\PLAN\3FUI\t\motionphoto-demuxer-20261129\src` (with a remote)
+- [ ] `--repo` = `C:\PLAN\3FUI\t\fairies-local\review-repo` (with a remote)
 - [ ] `/v1/models` reachable and the selected model exists
 - [ ] Do not overwrite the user's running Release EXE (ask first if the GUI is open)
 - [ ] Do not kill the user's GUI process

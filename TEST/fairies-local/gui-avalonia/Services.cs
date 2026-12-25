@@ -143,7 +143,12 @@ public sealed class BackendService
         var (code, stdout, stderr) = await RunCaptureAsync(psi, null, ct);
         if (code != 0)
         {
-            throw new InvalidOperationException($"local_pr_review.py 退出码 {code}：{FirstLine(stderr, stdout)}");
+            // 真正的失败原因（fsmonitor/文件锁/proxy/provider 401）只在完整 stderr 里；
+            // 落盘 error.log 供 UI/agent 追溯，异常里带尾部原文而不是只给第一行。
+            TryWriteErrorLog(outputPath + ".error.log", stderr, stdout);
+            throw new InvalidOperationException(
+                $"local_pr_review.py 退出码 {code}：{FirstLine(stderr, stdout)}"
+                + "\n" + TruncateTail(stderr, 4000));
         }
     }
 
@@ -406,6 +411,71 @@ public sealed class BackendService
         }
 
         return response?.Models ?? new List<ModelInfo>();
+    }
+
+    /// <summary>把失败请求的完整 stderr/stdout 落盘（与 request.json 同目录、同名 .error.log）。</summary>
+    private static void TryWriteErrorLog(string path, string stderr, string stdout)
+    {
+        try
+        {
+            var text = "== stderr ==\n" + (stderr ?? string.Empty)
+                + "\n== stdout ==\n" + (stdout ?? string.Empty);
+            File.WriteAllText(path, text, new UTF8Encoding(false));
+        }
+        catch
+        {
+            // 诊断日志写不进去也不能掩盖原始错误。
+        }
+    }
+
+    private static string TruncateTail(string text, int maxChars)
+    {
+        var trimmed = (text ?? string.Empty).Trim();
+        return trimmed.Length <= maxChars ? trimmed : "…" + trimmed[^maxChars..];
+    }
+
+    /// <summary>
+    /// 体检本地仓库：路径存在且是有效的 git 工作树（worktree 也算）。
+    /// </summary>
+    public (bool ok, string detail) CheckRepo(string repo)
+    {
+        if (!Directory.Exists(repo))
+        {
+            return (false, "路径不存在：" + repo);
+        }
+
+        var gitExe = FindGitExecutable();
+        if (gitExe == null)
+        {
+            return (false, "找不到 git 可执行文件");
+        }
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = gitExe,
+            Arguments = $"-C \"{repo}\" rev-parse --is-inside-work-tree",
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+
+        using var process = Process.Start(psi);
+        if (process == null)
+        {
+            return (false, "git 进程启动失败");
+        }
+
+        var output = process.StandardOutput.ReadToEnd().Trim();
+        var err = process.StandardError.ReadToEnd().Trim();
+        process.WaitForExit(10_000);
+        if (process.ExitCode != 0)
+        {
+            return (false, "rev-parse 失败：" + err);
+        }
+
+        return (string.Equals(output, "true", StringComparison.OrdinalIgnoreCase),
+            output == "true" ? "git 工作树有效" : "不是 git 工作树：" + output);
     }
 
     /// <summary>模型 spec 缺少 @effort 时补 @max，禁止因缺省而降低模型能力。</summary>

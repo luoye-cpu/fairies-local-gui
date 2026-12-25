@@ -226,7 +226,17 @@ def call_with_rate_limit_retry(
                     delay,
                 )
             time.sleep(delay)
-        except (AuthenticationError, InternalServerError) as exc:
+        except AuthenticationError as exc:
+            # HTTP 401 is never transient: the provider rejected the token.
+            # Retrying only burns requests (9 identical 401s in a row were
+            # observed through a gateway); fail fast with an actionable
+            # message instead.
+            raise RuntimeError(
+                "provider rejected credentials (HTTP 401; "
+                + str(exc).replace("\n", " ")
+                + ") - not retrying; update the provider token or switch models"
+            ) from exc
+        except InternalServerError as exc:
             last_exc = exc
             if attempt >= DEFAULT_RATE_LIMIT_RETRIES:
                 raise

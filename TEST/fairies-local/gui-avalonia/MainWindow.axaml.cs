@@ -906,6 +906,7 @@ public partial class MainWindow : Window
             SegmentFiles = ReadSegmentFiles(),
             ExtraModel = ReadOptionalText(ExtraModelBox),
             CombineModel = ReadOptionalText(CombineModelBox),
+            LastUsed = DateTimeOffset.Now.ToString("O"),
         };
 
         if (SaveApiKeyCheck.IsChecked == true && !string.IsNullOrWhiteSpace(ApiKeyBox.Text))

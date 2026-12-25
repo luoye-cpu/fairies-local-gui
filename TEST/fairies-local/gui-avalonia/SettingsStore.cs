@@ -94,6 +94,9 @@ public sealed class PrReviewSettings
     public string? ProjectFactsFile { get; set; }
     public bool DryRun { get; set; } = true;
     public string? ApiKeyProtected { get; set; }
+
+    /// <summary>最近一次使用时间（ISO 8601）；超过 30 天未用的独立配置在保存时自动清理。</summary>
+    public string? LastUsed { get; set; }
 }
 
 /// <summary>
@@ -209,6 +212,47 @@ public static class SettingsStore
                     pr.SegmentFiles = 10;
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// 清理长期未使用的 per-PR 独立配置：LastUsed 超过 30 天的条目在保存时删除；
+    /// 旧版本没有 LastUsed 的条目视为刚使用（补时间戳保留），避免一次保存清光存量。
+    /// </summary>
+    private static void PrunePrSettings(UserSettings settings)
+    {
+        if (settings.PrSettings is not { } perPr || perPr.Count == 0)
+        {
+            return;
+        }
+
+        var now = DateTimeOffset.Now;
+        var cutoff = now.AddDays(-30);
+        var stale = new List<int>();
+        foreach (var (key, entry) in perPr)
+        {
+            if (entry is null)
+            {
+                stale.Add(key);
+                continue;
+            }
+
+            if (string.IsNullOrEmpty(entry.LastUsed)
+                || !DateTimeOffset.TryParse(entry.LastUsed, out var lastUsed))
+            {
+                entry.LastUsed = now.ToString("O");
+                continue;
+            }
+
+            if (lastUsed < cutoff)
+            {
+                stale.Add(key);
+            }
+        }
+
+        foreach (var key in stale)
+        {
+            perPr.Remove(key);
         }
     }
 
